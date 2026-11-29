@@ -1,18 +1,21 @@
-"""Structured workouts, TRIMP and the fitness-fatigue model.
+"""Structured workouts, TRIMP, the fitness-fatigue model and injury risk. One turn is one week.
 
-TRIMP is Banister's heart-rate training impulse:  minutes x HRr x a x e^(b x HRr),
-where HRr is the fraction of heart-rate reserve (a, b differ for men and women).
-Each training zone has a typical HRr. Heart rate understates gym and sprint work,
-so injury risk below also counts gym minutes and sprint minutes.
+TRIMP is Banister's heart-rate training impulse:  minutes x HRR x a x e^(b x HRR),
+where HRR is the fraction of heart-rate reserve (a, b differ for men and women).
+Daily load feeds two running averages: CTL "fitness" (42-day) and ATL "fatigue" (7-day);
+form TSB = CTL - ATL.
 
-Daily load feeds two running averages:
-  CTL "fitness" (42-day), ATL "fatigue" (7-day), and form TSB = CTL - ATL.
-A turn is a 4-week block: a 7-day plan repeated with a volume factor for each week.
+Sources (see docs/research.md):
+- TRIMP formula, the zone 1-5 HR-reserve bands and the 1.25 / 1.5 load-trend levels come from
+  the author's Kayak Coaching Toolkit.
+- Base injury rates per 1000 training hours and injury sites: Gao et al. 2025 (elite adolescent
+  flat-water kayakers, self-reported, training exposure only).
+- Everything else here is a game assumption.
 """
 import math
 
-# Zones 1-5 are the Kayak Coaching Toolkit's %HR-reserve bands (50-60 ... 90-100%), taken at mid-band.
-# Zone 6 (sprints) is not really heart-rate led; for load only it is counted as a mid zone 5 effort.
+# Zones 1-5 are the toolkit's %HR-reserve bands (50-60 ... 90-100%), taken at mid-band.
+# Zone 6 (sprints) is not heart-rate led; for load only it is counted as a mid zone 5 effort.
 ZONES = {1: 0.55, 2: 0.65, 3: 0.75, 4: 0.85, 5: 0.95, 6: 0.95}
 ZONE_NAMES = {1: "recovery", 2: "aerobic base", 3: "tempo", 4: "threshold", 5: "VO2max", 6: "sprint"}
 MAX_REP_MIN = {1: 150, 2: 120, 3: 60, 4: 30, 5: 8, 6: 2}          # longest single rep per zone
@@ -20,13 +23,29 @@ REST_HRR = 0.50
 BANISTER = {"M": (0.64, 1.92), "W": (0.86, 1.67)}
 MODES = ("water", "drills", "gym")
 MAX_SESSION_MIN = 180
-MAX_WORKOUTS = 14
+MAX_SETS = 8
+MAX_WORKOUTS = 16
 SESSIONS_PER_DAY = 2
-WEEK_FACTOR_RANGE = (0.3, 1.4)
+LOAD_RANGE = (0.3, 1.4)
 CTL_DAYS, ATL_DAYS = 42, 7
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+BASELINE_FLOOR = 150.0       # weekly TRIMP floor for the load-trend baseline
 
-# minutes of useful work per block that counts as one full "dose" for each skill
-DOSE = {"endurance": 520, "sprint": 40, "technique": 330, "strength": 230}
+# Weekly minutes of useful work that make one full "dose" for each skill (game assumption).
+DOSE = {"endurance": 130, "sprint": 10, "technique": 82, "strength": 58}
+# Gym skill stimulus by zone: heavier gym work builds more strength (game assumption).
+GYM_ZONE = {1: 0.45, 2: 0.7, 3: 1.0, 4: 1.15}
+
+# Gao et al. 2025, kayak athletes: injuries per 1000 training hours, male 0.74, female 1.02.
+INJURY_PER_1000H = {"M": 0.74, "W": 1.02}
+# Gao et al. 2025, share of kayak injuries by site (male / female); the remainder is "other".
+INJURY_SITES = {
+    "M": {"lower back": 27.1, "shoulder": 20.8, "knee": 14.6, "wrist": 8.0},
+    "W": {"lower back": 18.9, "shoulder": 15.6, "wrist": 12.2, "knee": 7.0},
+}
+OTHER_SITES = ("elbow", "neck", "ribs", "upper back")
+# Time lost was not reported in the studies found, so injury length is an assumption (weeks: weight).
+INJURY_WEEKS = {1: 30, 2: 25, 3: 17, 4: 12, 6: 10, 8: 6}
 
 
 def clamp(v, lo, hi):
@@ -63,7 +82,7 @@ def clean_workout(w):
     if not sets:
         return None
     out = {"mode": w["mode"], "warmup_min": round(_number(w.get("warmup_min"), 0, 40, 0), 1),
-           "sets": sets[:8], "cooldown_min": round(_number(w.get("cooldown_min"), 0, 30, 0), 1)}
+           "sets": sets[:MAX_SETS], "cooldown_min": round(_number(w.get("cooldown_min"), 0, 30, 0), 1)}
     return out if duration(out) <= MAX_SESSION_MIN else None
 
 
@@ -73,7 +92,7 @@ def duration(w):
 
 
 def banister_classic_trimp(duration_min, hrr_fraction, sex_weighting="male"):
-    """From the user's Kayak Coaching Toolkit: duration x HRR x A x exp(B x HRR)."""
+    """From the author's Kayak Coaching Toolkit: duration x HRR x A x exp(B x HRR)."""
     a, b = BANISTER["W" if str(sex_weighting).lower().startswith("f") else "M"]
     return duration_min * hrr_fraction * a * math.exp(b * hrr_fraction)
 
@@ -90,6 +109,17 @@ def trimp(w, gender):
     return total
 
 
+def mean_hrr(w):
+    """Time-weighted heart-rate reserve fraction for a whole session."""
+    minutes = w["warmup_min"] + w["cooldown_min"]
+    weighted = minutes * ZONES[1]
+    for s in w["sets"]:
+        work, rest = s["reps"] * s["work_min"], (s["reps"] - 1) * s["rest_min"]
+        minutes += work + rest
+        weighted += work * ZONES[s["zone"]] + rest * REST_HRR
+    return weighted / minutes if minutes else 0.0
+
+
 def stimulus(w):
     """Useful work minutes per skill from one session."""
     got = {k: 0.0 for k in DOSE}
@@ -100,26 +130,31 @@ def stimulus(w):
     for s in w["sets"]:
         minutes, zone = s["reps"] * s["work_min"], s["zone"]
         if w["mode"] == "gym":
-            got["strength"] += minutes
+            got["strength"] += minutes * GYM_ZONE[zone]
         elif w["mode"] == "drills":
             got["technique"] += minutes * 1.6
             got["endurance"] += minutes * 0.3
         else:
-            endurance = {1: 0.5, 2: 1.0, 3: 1.2, 4: 1.5, 5: 1.6, 6: 0.1}[zone]
-            got["endurance"] += minutes * endurance
+            got["endurance"] += minutes * {1: 0.5, 2: 1.0, 3: 1.2, 4: 1.5, 5: 1.6, 6: 0.1}[zone]
             got["technique"] += minutes * {1: 0.6, 2: 0.55, 3: 0.45, 4: 0.35, 5: 0.25, 6: 0.8}[zone]
             got["sprint"] += minutes * {1: 0, 2: 0, 3: 0, 4: 0.1, 5: 0.5, 6: 1.6}[zone]
             got["strength"] += minutes * (0.5 if zone == 6 else 0.05)
     return got
 
 
-def tolerance(age, physio):
-    """Daily TRIMP an athlete can absorb long-term. Juniors tolerate less."""
-    return 68 + min(age - 16, 7) * 6 + (physio - 1) * 3 - max(0, age - 31) * 3
+# The same session gives women about 14% more TRIMP than men (Banister's coefficients), so
+# tolerance is scaled by the same ratio at a typical aerobic intensity.
+SEX_LOAD = {"M": 1.0, "W": trimp_rate(0.65, "W") / trimp_rate(0.65, "M")}
+
+
+def tolerance(age, physio, gender="M"):
+    """Daily TRIMP an athlete can absorb long-term (game assumption). Juniors tolerate less."""
+    base = 95 + min(age - 16, 7) * 7 + (physio - 1) * 3 - max(0, age - 31) * 3
+    return base * SEX_LOAD[gender]
 
 
 def clean_plan(plan, library):
-    """Validate an athlete plan {"week": [7 strings], "load": [4 numbers]}. Returns (plan, problems)."""
+    """Validate an athlete plan {"week": [7 strings], "load": number}. Returns (plan, problems)."""
     if not isinstance(plan, dict) or not isinstance(plan.get("week"), list) or len(plan["week"]) != 7:
         return None, ["week must list exactly 7 days"]
     week, problems = [], []
@@ -130,59 +165,94 @@ def clean_plan(plan, library):
             if n not in library:
                 problems.append(f"unknown workout '{n[:30]}'")
         week.append([n for n in names if n in library][:SESSIONS_PER_DAY])
-    raw = plan.get("load") if isinstance(plan.get("load"), list) else []
-    load = [round(_number(raw[i] if i < len(raw) else 1.0, *WEEK_FACTOR_RANGE, 1.0), 2) for i in range(4)]
-    return {"week": week, "load": load}, problems
+    load = plan.get("load")
+    if isinstance(load, list):          # older format: a list of factors; use the first
+        load = load[0] if load else 1.0
+    return {"week": week, "load": round(_number(load, *LOAD_RANGE, 1.0), 2)}, problems
 
 
-def simulate_block(plan, library, gender, ctl, atl, history, atl_days=ATL_DAYS):
-    """Run 28 days. Returns the load numbers a coach would see in a training log."""
+def simulate_week(plan, library, gender, ctl, atl, history, done, atl_days=ATL_DAYS):
+    """Run 7 days. done[d][i] says whether session i on day d actually happened.
+
+    Returns the numbers a coach's training log would show, plus the stimulus for adaptation.
+    """
     k_ctl, k_atl = 1 - math.exp(-1 / CTL_DAYS), 1 - math.exp(-1 / atl_days)
-    weekly, ratios, monotony = [], [], []
-    previous = list(history)[-3:]
     stim = {k: 0.0 for k in DOSE}
-    hard_minutes = gym_minutes = 0.0
-    for factor in plan["load"]:
-        days = []
-        for names in plan["week"]:
-            load = 0.0
-            for n in names:
-                w = library[n]
-                load += trimp(w, gender) * factor
-                for skill, minutes in stimulus(w).items():
-                    stim[skill] += minutes * factor
-                for s in w["sets"]:
-                    if w["mode"] == "gym":
-                        gym_minutes += s["reps"] * s["work_min"] * factor
-                    elif s["zone"] == 6:
-                        hard_minutes += s["reps"] * s["work_min"] * factor
-            ctl += (load - ctl) * k_ctl
-            atl += (load - atl) * k_atl
-            days.append(load)
-        total = sum(days)
-        mean = total / 7
-        sd = math.sqrt(sum((d - mean) ** 2 for d in days) / 7)
-        weekly.append(total)
-        # Toolkit's load-trend check: this week against the average of the 3 weeks before it.
-        baseline = sum(previous) / len(previous) if previous else total
-        ratios.append(total / max(baseline, 150.0))
-        previous = (previous + [total])[-3:]
-        monotony.append(min(6.0, mean / sd) if sd > 0 else (6.0 if mean else 0.0))
-    return {"ctl": ctl, "atl": atl, "weekly_trimp": weekly, "peak_ratio": max(ratios),
-            "monotony": sum(monotony) / 4, "history": previous, "mean_daily": sum(weekly) / 28, "stimulus": stim,
-            "sprint_minutes": hard_minutes, "gym_minutes": gym_minutes}
+    days, sessions = [], []
+    minutes = sprint_minutes = gym_minutes = 0.0
+    for d, names in enumerate(plan["week"]):
+        load = 0.0
+        for i, name in enumerate(names):
+            w = library[name]
+            if not done[d][i]:
+                sessions.append({"day": d, "name": name, "done": False})
+                continue
+            f = plan["load"]
+            load += trimp(w, gender) * f
+            minutes += duration(w) * f
+            for skill, m in stimulus(w).items():
+                stim[skill] += m * f
+            for s in w["sets"]:
+                if w["mode"] == "gym":
+                    gym_minutes += s["reps"] * s["work_min"] * f
+                elif s["zone"] == 6:
+                    sprint_minutes += s["reps"] * s["work_min"] * f
+            sessions.append({"day": d, "name": name, "done": True, "minutes": duration(w) * f,
+                             "hrr": mean_hrr(w), "trimp": trimp(w, gender) * f})
+        ctl += (load - ctl) * k_ctl
+        atl += (load - atl) * k_atl
+        days.append(load)
+    total = sum(days)
+    mean = total / 7
+    sd = math.sqrt(sum((d - mean) ** 2 for d in days) / 7)
+    previous = list(history)[-3:]
+    # Toolkit load-trend check: this week against the average of the 3 weeks before it.
+    baseline = sum(previous) / len(previous) if previous else total
+    return {"ctl": ctl, "atl": atl, "days": days, "weekly_trimp": total,
+            "ratio": total / max(baseline, BASELINE_FLOOR),
+            "monotony": min(6.0, mean / sd) if sd > 0 else (6.0 if mean else 0.0),
+            "history": (previous + [total])[-3:], "mean_daily": mean, "stimulus": stim,
+            "minutes": minutes, "sprint_minutes": sprint_minutes, "gym_minutes": gym_minutes,
+            "sessions": sessions}
+
+
+def add_load(ctl, atl, load, atl_days=ATL_DAYS):
+    """Add one day's extra load (a race or a test) to the running averages."""
+    return (ctl + (load - ctl) * (1 - math.exp(-1 / CTL_DAYS)) + ctl * (1 - math.exp(-1 / CTL_DAYS)),
+            atl + (load - atl) * (1 - math.exp(-1 / atl_days)) + atl * (1 - math.exp(-1 / atl_days)))
 
 
 def fatigue_index(ctl, atl, tol):
-    """0-100 scale used for racing: recent load above fitness, plus load above what the body tolerates."""
+    """0-100 scale: recent load above fitness, plus load above what the body tolerates."""
     return clamp(18 + (atl - ctl) * 0.9 + max(0.0, atl - tol) * 0.8, 0, 100)
 
 
-def injury_risk(block, tol, fragility, physio):
-    """Monthly chance of an overuse injury."""
-    ratio = block["peak_ratio"]
-    spike = max(0.0, ratio - 1.25) + max(0.0, ratio - 1.5)   # toolkit thresholds: elevated, high
-    overload = max(0.0, block["mean_daily"] / tol - 1.0)
-    extra = max(0.0, block["sprint_minutes"] - 70) / 400 + max(0.0, block["gym_minutes"] - 320) / 1500
-    risk = 0.008 * (1 + 5 * spike + 7 * overload) + 0.05 * extra
-    return min(0.6, risk * fragility * (1.12 - 0.12 * physio))
+def injury_risk(week, tol, fragility, physio, gender, niggle):
+    """Chance of an overuse injury this week.
+
+    Base: Gao et al. 2025 rate per training hour. Multipliers for load spikes, overload, heavy
+    sprint or gym volume, an ignored niggle, fragility and physio are game assumptions.
+    """
+    base = INJURY_PER_1000H[gender] / 1000 * week["minutes"] / 60
+    ratio = week["ratio"]
+    spike = max(0.0, ratio - 1.25) + max(0.0, ratio - 1.5)   # toolkit levels: elevated, high
+    overload = max(0.0, week["mean_daily"] / tol - 1.0)
+    extra = max(0.0, week["sprint_minutes"] - 25) / 60 + max(0.0, week["gym_minutes"] - 240) / 400
+    risk = base * (1 + 3 * spike) * (1 + 4 * overload) * (1 + extra) * (3.0 if niggle else 1.0)
+    return min(0.25, risk * fragility * (1.12 - 0.12 * physio))
+
+
+def injury_site(rng, gender):
+    sites = INJURY_SITES[gender]
+    other = 100 - sum(sites.values())
+    pick = rng.uniform(0, 100)
+    for site, share in sites.items():
+        if pick < share:
+            return site
+        pick -= share
+    return rng.choice(OTHER_SITES) if other > 0 else "shoulder"
+
+
+def injury_length(rng, physio):
+    weeks = rng.choices(list(INJURY_WEEKS), weights=list(INJURY_WEEKS.values()))[0]
+    return max(1, weeks - (1 if physio >= 3 and weeks > 1 else 0))
