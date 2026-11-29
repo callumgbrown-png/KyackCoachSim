@@ -216,12 +216,6 @@ def simulate_week(plan, library, gender, ctl, atl, history, done, atl_days=ATL_D
             "sessions": sessions}
 
 
-def add_load(ctl, atl, load, atl_days=ATL_DAYS):
-    """Add one day's extra load (a race or a test) to the running averages."""
-    return (ctl + (load - ctl) * (1 - math.exp(-1 / CTL_DAYS)) + ctl * (1 - math.exp(-1 / CTL_DAYS)),
-            atl + (load - atl) * (1 - math.exp(-1 / atl_days)) + atl * (1 - math.exp(-1 / atl_days)))
-
-
 def fatigue_index(ctl, atl, tol):
     """0-100 scale: recent load above fitness, plus load above what the body tolerates."""
     return clamp(18 + (atl - ctl) * 0.9 + max(0.0, atl - tol) * 0.8, 0, 100)

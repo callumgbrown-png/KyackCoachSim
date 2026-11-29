@@ -1,6 +1,6 @@
-"""Play a league: Claude's club vs Codex's club vs six rule-based clubs.
+"""Play a league: two AI-coached clubs (Claude and Codex) vs six rule-based clubs. One turn is one week.
 
-  python run.py                      new match, 2 seasons, real AI coaches
+  python run.py                      new match, 1 season (52 weeks), real AI coaches
   python run.py --demo               no AI calls (stand-in rules play both AI seats)
   python run.py --resume runs/x.json continue an interrupted match
 """
@@ -15,11 +15,12 @@ from pathlib import Path
 import bots
 import coaches
 import training as tr
-from engine import CALENDAR, DEFAULT_PLAN, MEET_TURNS, TURNS_PER_SEASON, World
+from engine import DEFAULT_PLAN, MEETS, TURNS_PER_SEASON, World, week_info
 from viewer import write_report
 
 HERE = Path(__file__).parent
-AI_CLUBS = {"claude": "Claude's Otters", "codex": "Codex Kingfishers"}
+# Neutral names, so neither coach can tell which rival club the other AI runs.
+AI_CLUBS = {"claude": "Otterburn Kayak Club", "codex": "Kingfisher Paddlers"}
 
 
 def new_world(seed, seasons):
@@ -28,21 +29,23 @@ def new_world(seed, seasons):
 
 
 def training_snapshot(club, squad, rested):
-    """For the report: what each athlete really trained this turn, where it left them, and the library."""
+    """For the report: what each athlete really trained this week, where it left them, and the library."""
     default, _ = tr.clean_plan(DEFAULT_PLAN, club["library"])
     athletes = []
     for a in squad:
         if a["id"] in rested:
-            source, plan = "out", {"week": [[]] * 7, "load": [1, 1, 1, 1]}
+            source, plan = "out", {"week": [[]] * 7, "load": 1.0}
         elif a["id"] in club["plans"]:
             source, plan = "coach", club["plans"][a["id"]]
         else:
             source, plan = "default", default
         log = a["load_log"]
         athletes.append({"id": a["id"], "name": a["name"], "gender": a["gender"], "source": source,
-                         "week": ["+".join(day) or "rest" for day in plan["week"]], "load": list(plan["load"]),
-                         "weekly_trimp": list(log["weekly_trimp"]), "ratio": log["peak_week_vs_prior_3"],
-                         "monotony": log["monotony"], "ctl": round(a["ctl"], 1), "atl": round(a["atl"], 1),
+                         "week": ["+".join(day) or "rest" for day in plan["week"]], "load": plan["load"],
+                         "trimp_by_day": list(log["trimp_by_day"]), "weekly_trimp": log["weekly_trimp"],
+                         "minutes": log["minutes"], "missed": log["sessions_missed"],
+                         "ratio": log["load_vs_prior_3_weeks"], "monotony": log["monotony"],
+                         "ctl": round(a["ctl"], 1), "atl": round(a["atl"], 1),
                          "tsb": round(a["ctl"] - a["atl"], 1), "fatigue": round(a["fatigue"])})
     library = {name: {**w, "minutes": round(tr.duration(w)), "trimp_men": round(tr.trimp(w, "M")),
                       "trimp_women": round(tr.trimp(w, "W"))} for name, w in club["library"].items()}
@@ -50,26 +53,40 @@ def training_snapshot(club, squad, rested):
 
 
 def play_turn(world, record, demo, models):
-    """Collect every club's decision, apply the turn, and return the log entry."""
+    """Collect every club's decision, apply the turn, and return the log entry.
+
+    If an AI seat fails, the other seat's answer is kept in record["pending"], so on resume only the
+    failed seat is asked again (no free second try for the seat that answered)."""
     observations = {cid: world.observation(cid) for cid in world.clubs}
     decisions = {cid: bots.decide(observations[cid], cid) for cid in bots.PERSONALITIES}
     errors = {}
+    pending = record.setdefault("pending", {})
+    if pending and (pending.get("season"), pending.get("turn")) != (world.season, world.turn):
+        pending.clear()
     if demo:
         for cid in AI_CLUBS:
             decisions[cid] = bots.decide(observations[cid], "balanced")
     else:
+        answered = dict(pending.get("decisions", {}))
+        ask = [cid for cid in AI_CLUBS if cid not in answered]
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = {cid: pool.submit(coaches.ai_decide, cid, observations[cid],
-                                     record["notebooks"][cid], models[cid]) for cid in AI_CLUBS}
+                                     record["notebooks"][cid], models[cid]) for cid in ask}
         for cid, job in jobs.items():
             decision, error = job.result()
-            decisions[cid] = decision or {}
             if error:
                 errors[cid] = error
             else:
-                note = decision.get("notebook")
-                if isinstance(note, str):
-                    record["notebooks"][cid] = note[:coaches.NOTEBOOK_LIMIT]
+                answered[cid] = decision
+        if errors:
+            record["pending"] = {"season": world.season, "turn": world.turn, "decisions": answered}
+            return {"season": world.season, "turn": world.turn, "errors": errors}
+        pending.clear()
+        for cid in AI_CLUBS:
+            decisions[cid] = answered[cid]
+            note = decisions[cid].get("notebook")
+            if isinstance(note, str):
+                record["notebooks"][cid] = note[:coaches.NOTEBOOK_LIMIT]
     entry = {"season": world.season, "turn": world.turn,
              "decisions": {cid: decisions[cid] for cid in AI_CLUBS}, "errors": errors}
     # Taken before the step: a season end swaps retirees out, and injury status decides who trains.
@@ -82,7 +99,8 @@ def play_turn(world, record, demo, models):
 
 
 def replay(record):
-    """Rebuild the world from the logged AI decisions. Bots are deterministic, so no AI calls needed."""
+    """Rebuild the world from the logged AI decisions. Bots are deterministic, so no AI calls needed.
+    Exact only with the same code version that recorded the match."""
     world = new_world(record["seed"], record["seasons"])
     for entry in record["log"]:
         decisions = {cid: bots.decide(world.observation(cid), cid) for cid in bots.PERSONALITIES}
@@ -99,11 +117,11 @@ def save(path, record):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seasons", type=int, default=2)
+    ap.add_argument("--seasons", type=int, default=1)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--demo", action="store_true", help="no AI calls")
     ap.add_argument("--resume", type=Path)
-    ap.add_argument("--turns", type=int, help="stop after this many turns (resume later)")
+    ap.add_argument("--turns", type=int, help="stop after this many weeks (resume later)")
     ap.add_argument("--claude-model")
     ap.add_argument("--codex-model")
     args = ap.parse_args()
@@ -132,31 +150,30 @@ def main():
     total = record["seasons"] * TURNS_PER_SEASON
     print(f"Seed {record['seed']} | {record['seasons']} season(s) | save: {path.name}")
     played = 0
-    failures = {cid: 0 for cid in AI_CLUBS}
     while not world.finished and (args.turns is None or played < args.turns):
         season, turn = world.season, world.turn
-        month, _, meet, _ = CALENDAR[turn]
-        print(f"\n--- Season {season}, {month} ({len(record['log']) + 1}/{total})"
-              f"{' : ' + meet if meet else ''}", flush=True)
+        monday = week_info(season, turn)[0]
+        meet = MEETS.get(turn)
+        print(f"\n--- Season {season}, week {turn}, {monday:%d %b} ({len(record['log']) + 1}/{total})"
+              f"{' : ' + meet[0] if meet else ''}", flush=True)
         entry = play_turn(world, record, record["demo"], record["models"])
         for cid, name in AI_CLUBS.items():
             if cid in entry["errors"]:
-                failures[cid] += 1
                 print(f"  !! {name} FAILED to answer: {entry['errors'][cid]}")
-            elif not record["demo"]:
+            elif not record["demo"] and "decisions" in entry:
                 print(f"  {name}: {str(entry['decisions'][cid].get('reasoning', ''))[:300]}")
-        # Do not save a turn where a coach could not answer at all: stop so it can be retried fairly.
+        # A week where a coach could not answer is not played: stop so it can be retried fairly.
         if entry["errors"]:
-            print(f"\nStopped so neither coach loses a turn to a technical fault. Resume with:\n"
+            save(path, record)
+            print(f"\nStopped so neither coach loses a week to a technical fault. Resume with:\n"
                   f"  python run.py --resume runs/{path.name}")
-            world = replay(record)
             write_report(world, record, AI_CLUBS, report)
             sys.exit(1)
         record["log"].append(entry)
         save(path, record)
         write_report(world, record, AI_CLUBS, report)
         played += 1
-        if turn in MEET_TURNS:
+        if turn in MEETS:
             for cid, name in AI_CLUBS.items():
                 print(f"  {name}: {world.clubs[cid]['points']} points total")
 
