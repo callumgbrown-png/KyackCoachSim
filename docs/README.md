@@ -28,7 +28,7 @@ run.py ──> engine.py ──> training.py
    ├──> coaches.py (builds the prompt from engine and training constants, calls the CLIs)
    └──> viewer.py (writes the HTML report)
 monitoring.py   not imported by anything yet
-test_sim.py     tests all of the above except the live CLI calls
+test_sim.py     tests all of the above except monitoring.py and the live CLI calls
 ```
 
 ## One turn, end to end
@@ -63,7 +63,8 @@ Everything is optional. Anything malformed is ignored or clamped, never trusted.
 ## Rules every change must keep
 
 - **Determinism.** All randomness goes through `World.rng(*key)`, a fresh `random.Random` seeded from
-  the match seed plus a descriptive key. One club's choices can never change another club's luck, and
+  the match seed plus a descriptive key. One club's choices never change another club's training luck (race
+  luck is not fully isolated yet: see quirk 7 in [engine.md](engine.md)), and
   `run.replay` rebuilds a match exactly from the logged AI decisions. Never use the global `random`.
 - **Hidden information.** Nothing hidden may reach `observation()` or the prompt. Tests check this.
 - **Untrusted input.** AI replies go through `World._sanitise`, `training.clean_workout` and

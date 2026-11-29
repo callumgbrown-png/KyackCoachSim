@@ -18,7 +18,7 @@ Items already fixed before the review finished are left out.
    baseline floor of 150 makes a normal week read as a 2.5x spike, about 10% monthly injury risk.
    Plausible, but undocumented. Fix: document it or add a return-to-training ramp.
 4. **Same tolerance for men and women** (`training.tolerance`). Banister's female coefficients give
-   women 13-15% more TRIMP for the same session, so identical plans overload women more.
+   women 6-19% more TRIMP per minute depending on zone (13-17% for the default workouts), so identical plans overload women more.
 
 ## Fairness between the AI seats
 

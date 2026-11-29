@@ -318,7 +318,8 @@ but `run.py` never commits such a turn.
   `decision["notebook"]` is a `str`; it is cut to `NOTEBOOK_LIMIT` (1500) characters. A missing or
   non-string notebook keeps the previous one; an empty string clears it.
 - The full, untruncated notebook also stays inside the logged decision (`entry["decisions"]`).
-- Only the coach's own notebook goes into its prompt. Notebooks are not in the HTML report data.
+- Only the coach's own notebook goes into its prompt. `record["notebooks"]` is not in the HTML report
+  data, but each turn's notebook text is, inside the logged decisions (`log[].decisions`).
 
 ---
 

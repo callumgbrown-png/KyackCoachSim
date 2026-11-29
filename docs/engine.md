@@ -21,7 +21,7 @@ Imports: `math`, `random`, and `training as tr`. No other dependencies, no wall-
 
 | Constant | Line | Value / meaning | Used by |
 |---|---|---|---|
-| `CALENDAR` | 12 | `{turn: (month, phase, meet_name, meet_type)}` for turns 1-12. Oct-Feb `winter`, Mar `spring`, Apr-Aug `summer`, Sep `off-season`. Meets: 7 Apr "National Team Trials" (`trials`), 8 May "Spring Regatta", 9 Jun "Summer Sprint Regatta", 10 Jul "Inter-Club Regatta" (all `regatta`), 11 Aug "National Championships" (`championships`). Note April is phase `summer`. | `observation`, `step`, `_training` (phase), `_meet` (name/kind); imported by `run.py`, `viewer.py`, `coaches.py` |
+| `CALENDAR` | 12 | `{turn: (month, phase, meet_name, meet_type)}` for turns 1-12. Oct-Feb `winter`, Mar-Apr `spring`, May-Aug `summer`, Sep `off-season`. Meets: 7 Apr "National Team Trials" (`trials`), 8 May "Spring Regatta", 9 Jun "Summer Sprint Regatta", 10 Jul "Inter-Club Regatta" (all `regatta`), 11 Aug "National Championships" (`championships`). Note April (trials) is phase `spring`. | `observation`, `step`, `_training` (phase), `_meet` (name/kind); imported by `run.py`, `viewer.py`, `coaches.py` |
 | `TURNS_PER_SEASON` | 26 | `len(CALENDAR)` = 12 | `observation`, `_advance`; `run.py`, `test_sim.py` |
 | `MEET_TURNS` | 27 | `[7, 8, 9, 10, 11]` | `observation` (`next_meet`); `run.py` |
 | `SKILLS` | 29 | `("sprint", "endurance", "technique", "strength")` - this order matters: boat weights are zipped against it | everywhere; `bots.py`, `test_sim.py` |
@@ -501,7 +501,7 @@ All verified in the code; none fixed.
    identical, but one set of templates is copied to every club, so every club's slot k has exactly the same
    numbers (checked: all 20 slots equal between two clubs).
 2. **Forecast accuracy is about 77.5%, not 70%.** The 30% "wrong" branch is a uniform choice that includes
-   the true weather (measured 78.5% over 2388 turns).
+   the true weather (measured 77.4% over 2388 turns, seeds 1-199).
 3. **Calling `observation` after the match ends raises `KeyError: 13`**, because `_end_season` sets
    `finished` without resetting `turn` from 13.
 4. **`last_meet.finals` is not only finalists.** It is the first 9 places of the full ranking, so in a short
@@ -548,5 +548,6 @@ All verified in the code; none fixed.
     bonus to junior potential never come into play unless `--seasons` is 3 or more.
 17. **Cross-club duplicate names.** Names are unique only within a club; the report and `last_meet` identify
     crews by name, so two clubs can field paddlers with the same name.
-18. **April is labelled `summer`** in `CALENDAR`, so trials-month training uses summer phase gains.
+18. **April is labelled `spring`** in `CALENDAR`, so trials-month training uses spring phase gains;
+    summer gains start only in May, after the trials.
 19. `World.overall` is defined but not called anywhere in the repository.
