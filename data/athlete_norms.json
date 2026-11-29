@@ -1,0 +1,135 @@
+{
+  "_about": "Recommended athlete-generation parameters from the user's lab dataset (Donne et al., Zenodo doi:10.5281/zenodo.10841412, raw files in data/raw/). Aggregates only. Produced by tools/analyse_lab_data.py; method, caveats and tables in docs/research/athlete-data.md. 'n' counts athletes (one mean per athlete) unless it says tests. Normal distributions are N(mean, sd). Power is Dansprint kayak ergometer power from the 20 W step protocol only.",
+  "source": {
+    "dataset": "Graded incremental test data (cycling, running, kayaking, rowing), Zenodo 10.5281/zenodo.10841412, CC BY 4.0",
+    "kayak_male": {"tests": 56, "athletes": 28, "years": "2001-2013", "age_range": [15.8, 34.3]},
+    "kayak_female": {"tests": 0, "athletes": 0},
+    "duplicates_removed": ["A11.xlsx", "A4.xlsx", "A3035.xlsx", "A28.xlsx"],
+    "power_excluded": {"A2.xlsx": "5 W step protocol 2001-02, power scale not comparable",
+                       "A636.xlsx": "5 W step protocol 2001-02, power scale not comparable",
+                       "A629.xlsx": "10 W step protocol", "A630.xlsx": "10 W step protocol"}
+  },
+
+  "male_kayak": {
+    "age_years": {"mean": 24.3, "sd": 5.5, "min": 15.8, "max": 33.7, "n": 28, "label": "from user's lab dataset (n=28)"},
+    "height_m": {"dist": "normal", "mean": 1.81, "sd": 0.06, "min": 1.72, "max": 1.95, "n": 28,
+                 "label": "from user's lab dataset (n=28)"},
+    "mass_kg_given_height": {"formula": "mass = 75.7 + 54.1 * (height_m - 1.81) + N(0, 7.3)",
+                             "intercept_at_1.81": 75.7, "slope_kg_per_m": 54.1, "slope_se": 23.5, "resid_sd": 7.3,
+                             "clip": [60, 91], "n": 28, "label": "from user's lab dataset (n=28); slope is weak (SE 23)"},
+    "bmi": {"dist": "normal", "mean": 23.1, "sd": 2.3, "min": 20.0, "max": 30.2, "n": 28,
+            "label": "from user's lab dataset (n=28); alternative to mass_kg_given_height: mass = bmi * height^2"},
+    "max_hr": {"formula": "max_hr = 209 - 0.65 * age + N(0, 8.5)", "a": 209.0, "b": 0.65, "resid_sd": 8.5,
+               "kayak_fit": {"a": 208.7, "b": 0.649, "b_se": 0.307, "resid_sd": 8.7, "n": 28},
+               "all_male_fit": {"a": 209.1, "b": 0.648, "b_se": 0.050, "resid_sd": 7.8, "n": 401, "age_range": [15, 66]},
+               "bias_220_minus_age_bpm": {"mean": -2.8, "sd": 8.8},
+               "bias_tanaka_bpm": {"mean": 1.9, "sd": 8.5},
+               "within_athlete_sd_bpm": 3.1,
+               "label": "from user's lab dataset (kayak n=28; slope confirmed on all male athletes n=401)"},
+    "ergometer_baseline_hr": {"dist": "normal", "mean": 72, "sd": 11, "min": 50, "max": 93, "n": 28,
+                              "sd_between_athletes": 7.6, "sd_within_athlete_test_to_test": 7.9,
+                              "label": "from user's lab dataset (n=28). Pre-test value at 0 W on the ergometer, NOT a morning resting HR; do not use as rest_hr"},
+    "vo2max_ml_kg_min": {"dist": "normal", "mean": 59.4, "sd": 8.0, "min": 36.5, "max": 73.9, "p10": 51.5, "p90": 68.9, "n": 28,
+                         "test_level": {"mean": 62.4, "sd": 7.3, "tests": 56, "note": "weighted toward one athlete with 14 tests"},
+                         "label": "from user's lab dataset (n=28)"},
+    "vo2max_l_min_given_mass": {"formula": "vo2max_abs = 0.47 + 0.0533 * mass_kg + N(0, 0.65)", "intercept": 0.47,
+                                "slope": 0.0533, "slope_se": 0.016, "resid_sd": 0.65, "marginal": {"mean": 4.50, "sd": 0.76},
+                                "n": 28, "label": "from user's lab dataset (n=28)"},
+    "lt_power_w": {"dist": "normal", "mean": 140, "sd": 32, "min": 92, "max": 196, "n": 26,
+                   "given_vo2max_abs": {"formula": "lt_w = -35.5 + 38.1 * vo2max_abs + N(0, 16.3)", "r": 0.87},
+                   "w_per_kg": {"mean": 1.83, "sd": 0.31},
+                   "label": "from user's lab dataset (n=26, 20 W protocol only)"},
+    "power_at_2mmol_w": {"mean": 116, "sd": 35, "ratio_to_lt": {"mean": 0.82, "sd": 0.11}, "n": 26,
+                         "label": "from user's lab dataset (n=26), interpolated"},
+    "power_at_4mmol_w": {"mean": 147, "sd": 35, "ratio_to_lt": {"mean": 1.05, "sd": 0.09}, "n": 26,
+                         "label": "from user's lab dataset (n=26), interpolated"},
+    "peak_power_w": {"definition": "last completed step", "mean": 185, "sd": 37, "min": 129, "max": 244, "n": 26,
+                     "ratio_to_lt": {"dist": "normal", "mean": 1.333, "sd": 0.088}, "r_with_lt": 0.95,
+                     "label": "from user's lab dataset (n=26, 20 W protocol only)"},
+    "lab_lt_lactate_mmol": {"mean": 3.4, "sd": 0.8, "min": 2.1, "max": 5.3, "n": 28,
+                            "note": "the lab's individual threshold (Tlac) is not a fixed 4 mmol/L",
+                            "label": "from user's lab dataset (n=28)"},
+    "lt_fraction": {
+      "pct_hrmax": {"mean": 0.892, "sd": 0.031, "n": 28},
+      "pct_hrr_ergometer_baseline": {"mean": 0.828, "sd": 0.046, "n": 28},
+      "pct_hrr_if_rest_hr_55": {"mean": 0.849, "sd": 0.043, "n": 28},
+      "pct_vo2max": {"mean": 0.790, "sd": 0.062, "n": 27},
+      "label": "from user's lab dataset (n=28)"
+    },
+    "hrr_at_lactate": {
+      "2mmol": {"pct_hrr": {"mean": 0.694, "sd": 0.107}, "pct_hrmax": {"mean": 0.807, "sd": 0.073, "median": 0.831}, "n": 28},
+      "4mmol": {"pct_hrr": {"mean": 0.859, "sd": 0.045}, "pct_hrmax": {"mean": 0.911, "sd": 0.031, "median": 0.917}, "n": 28},
+      "test_level_median_pct_hrmax": {"2mmol": 0.852, "4mmol": 0.926, "tests": 56},
+      "label": "from user's lab dataset (n=28 athletes, 56 tests), HRR from the ergometer baseline HR"
+    },
+    "lactate_at_toolkit_zone_midpoints_mmol": {
+      "Z1_0.55": 1.20, "Z2_0.65": 1.46, "Z3_0.75": 2.04, "Z4_0.85": 3.42, "Z5_0.95": 6.35,
+      "Z3_top_0.80": 2.58, "Z4_top_0.90": 4.66,
+      "label": "from user's lab dataset (56 tests), mean of per-test interpolation"
+    },
+    "hrr_offset_sd": {
+      "recommended": {"threshold_zones_Z4": 0.03, "aerobic_zones_Z2_Z3": 0.09},
+      "between_athlete_sd": {"lt": 0.028, "4mmol": 0.036, "2mmol": 0.094},
+      "within_athlete_test_to_test_sd": {"lt": 0.041, "4mmol": 0.030, "2mmol": 0.029},
+      "correlation_with_vo2max": {"lt": 0.51, "2mmol": 0.55},
+      "correlation_lt_with_2mmol_offset": 0.35,
+      "label": "from user's lab dataset (28 athletes, 56 tests); random-effects estimate of the between-athlete SD"
+    },
+    "test_retest": {
+      "pairs": 7, "athletes": 2, "max_gap_months": 3,
+      "cv_pct": {"vo2max": 2.4, "vo2max_abs": 2.3, "lt_power": 4.3, "peak_power": 4.4, "max_hr": 1.3, "mass": 1.4},
+      "typical_error": {"vo2max_ml_kg_min": 1.6, "lt_power_w": 7.9, "peak_power_w": 10.0, "max_hr_bpm": 2.5,
+                        "mass_kg": 1.1, "lt_pct_hrr": 0.020, "ergometer_baseline_hr_bpm": 7.1},
+      "label": "from user's lab dataset (7 pairs, 2 athletes): very weak; includes some real change"
+    },
+    "within_athlete_variation_all_tests": {
+      "sd": {"vo2max_ml_kg_min": 4.0, "vo2max_l_min": 0.29, "lt_power_w": 14.0, "mass_kg": 1.8, "max_hr_bpm": 3.1},
+      "athletes": 28, "tests": 56,
+      "label": "from user's lab dataset; real season-to-season change plus measurement noise"
+    },
+    "change_between_consecutive_tests": {
+      "pairs": 28, "athletes": 11, "months_between": {"median": 6.0, "min": 1.4, "max": 32.4},
+      "pct_change": {"vo2max": {"median": -0.4, "sd": 8.2}, "lt_power": {"median": -0.3, "sd": 9.9, "pairs": 26},
+                     "mass": {"median": 0.0, "sd": 2.7}, "peak_power": {"median": 0.5, "sd": 7.1, "pairs": 26}},
+      "pct_per_year_pairs_6mo_plus": {"vo2max": {"mean": -1.9, "sd": 13.4, "pairs": 14},
+                                      "lt_power": {"mean": -2.7, "sd": 12.5, "pairs": 12},
+                                      "mass": {"mean": 1.3, "sd": 5.3, "pairs": 13}},
+      "label": "from user's lab dataset (11 athletes, 13 of 28 pairs from one athlete); cannot estimate responder spread"
+    }
+  },
+
+  "female_over_male_ratio": {
+    "_use": "female value = male kayak norm x ratio; keep the male coefficient of variation",
+    "recommended": {"vo2max_ml_kg_min": 0.84, "vo2max_l_min": 0.71, "max_hr": 1.00, "mass_kg": 0.84, "height_m": 0.934,
+                    "lt_power_w": 0.70, "lt_w_per_kg": 0.82, "lt_pct_hrr": 1.02, "lt_pct_hrmax": 1.01,
+                    "ergometer_baseline_hr": 1.05, "hb": 0.906, "hct": 0.92},
+    "by_sport": {
+      "rowing":  {"athletes_M": 126, "athletes_F": 19, "vo2max": 0.793, "vo2max_abs": 0.683, "hrmax": 0.994, "mass": 0.859, "height": 0.923, "lt_power": 0.663, "lt_w_per_kg": 0.770, "lt_pct_hrr": 1.033},
+      "cycling": {"athletes_M": 140, "athletes_F": 32, "vo2max": 0.879, "vo2max_abs": 0.742, "hrmax": 0.979, "mass": 0.850, "height": 0.945, "lt_power": 0.743, "lt_w_per_kg": 0.877, "lt_pct_hrr": 1.026},
+      "running": {"athletes_M": 114, "athletes_F": 65, "vo2max": 0.853, "vo2max_abs": 0.699, "hrmax": 1.003, "mass": 0.815, "height": 0.933, "lt_speed": 0.866, "lt_pct_hrr": 0.994}
+    },
+    "pooled_mean_of_sport_ratios": {"vo2max": 0.842, "vo2max_abs": 0.708, "hrmax": 0.992, "mass": 0.841, "height": 0.934,
+                                    "lt_power_rowing_cycling": 0.703, "lt_w_per_kg_rowing_cycling": 0.824, "lt_pct_hrr": 1.018},
+    "female_max_hr_fit": {"formula": "209.9 - 0.70 * age", "resid_sd": 7.6, "n": 116},
+    "implied_female_kayak": {"height_m": 1.69, "mass_kg": 63.6, "vo2max_ml_kg_min": 49.9, "vo2max_l_min": 3.19, "lt_power_w": 98},
+    "label": "from user's lab dataset (rowing, cycling, running; 380 male and 116 female athletes); no female kayakers"
+  },
+
+  "junior_under19_vs_19plus_male_kayak": {
+    "n_athletes": {"under19": 7, "19plus": 23}, "n_tests": {"under19": 8, "19plus": 48},
+    "difference_under19_minus_19plus": {"age": -8.6, "max_hr_bpm": 7.4, "ergometer_baseline_hr_bpm": 6.0, "height_m": -0.007,
+                                         "mass_kg": -5.7, "bmi": -1.7, "vo2max_ml_kg_min": 4.8, "vo2max_l_min": -0.01,
+                                         "lt_power_w": -16, "peak_power_w": -26, "lt_w_per_kg": -0.04, "lt_pct_hrr": 0.0},
+    "ratio_under19_over_19plus": {"mass": 0.925, "lt_power": 0.89, "peak_power": 0.865, "vo2max_l_min": 1.0},
+    "label": "from user's lab dataset (7 under-19 athletes aged 15.8-18.8): weak"
+  },
+
+  "bloods": {
+    "male_all_sports": {"hb_g_dl": {"mean": 15.3, "sd": 0.84, "p10": 14.3, "p90": 16.4}, "hct_pct": {"mean": 44.4, "sd": 2.3}, "n": 408,
+                        "within_athlete_sd": {"hb": 0.62, "hct": 1.8}, "athletes_hb_below_13": 1},
+    "female_all_sports": {"hb_g_dl": {"mean": 13.8, "sd": 0.82, "p10": 12.8, "p90": 14.9}, "hct_pct": {"mean": 40.7, "sd": 2.4}, "n": 116,
+                          "within_athlete_sd": {"hb": 0.61, "hct": 1.8}, "athletes_hb_below_12": 1, "athletes_hb_below_13": 16},
+    "male_kayak": {"hb_g_dl": {"mean": 15.4, "sd": 0.68, "min": 14.5, "max": 17.5}, "hct_pct": {"mean": 45.0, "sd": 1.6}, "n": 28},
+    "label": "from user's lab dataset (athlete means)"
+  }
+}
