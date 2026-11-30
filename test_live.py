@@ -1,4 +1,5 @@
 """Tests for the 24/7 runner (live.py) and the stream page server (dashboard.py)."""
+import functools
 import json
 import tempfile
 import threading
@@ -71,6 +72,18 @@ class DashboardServerTests(unittest.TestCase):
             server.shutdown()
 
 
+@functools.lru_cache(maxsize=None)
+def demo_season_lines(seed):
+    """week_lines for every week of a one-season demo game (no AI calls)."""
+    world = run.new_world(seed, 1)
+    record = {"seed": seed, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+    out = []
+    while not world.finished:
+        entry = run.play_turn(world, record, True, {})
+        out.append(commentary.week_lines(world, entry, run.AI_CLUBS))
+    return out
+
+
 class CommentaryTests(unittest.TestCase):
     def test_week_and_race_lines(self):
         world = run.new_world(9, 1)
@@ -80,15 +93,91 @@ class CommentaryTests(unittest.TestCase):
             entry = run.play_turn(world, record, True, {})
             entry["decisions"]["claude"]["press"] = "We train harder than anyone"
             lines = commentary.week_lines(world, entry, run.AI_CLUBS)
-            self.assertTrue(lines[0].startswith(f"Season 1, week {entry['turn']}"))
-            self.assertTrue(any("Claude told the press: We train harder than anyone." in t for t in lines))
-            self.assertTrue(any("Codex's Kingfisher Paddlers are" in t for t in lines))
+            self.assertRegex(lines[0].lower(), rf"week {entry['turn']}\b")
+            self.assertIn("season 1", lines[0].lower())
+            self.assertTrue(any("We train harder than anyone." in t for t in lines))
+            self.assertTrue(lines[2].startswith(("Codex", "Kingfisher Paddlers", "For Codex")))
+            self.assertIn("Kingfisher Paddlers", lines[2])
         names = {run.AI_CLUBS[c]: commentary.COACH[c] for c in run.AI_CLUBS}
         races = commentary.race_lines(world.results[-1], names)
         self.assertTrue(races)
-        for parts in races.values():
-            self.assertIn("And they're away!", parts["intro"])
-            self.assertIn(" win it in ", parts["result"])
+        for event, parts in races.items():
+            self.assertIn("And they're away", parts["intro"])
+            winner = [x for x in world.results[-1]["events"][event] if x["reached"] == "final"][0]
+            self.assertIn(winner["club"], parts["result"])
+            self.assertIn(commentary.time_words(winner["time"]), parts["result"])
+
+    def test_week_lines_are_repeatable(self):
+        first, second = demo_season_lines(9), demo_season_lines.__wrapped__(9)      # a fresh replay
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, demo_season_lines(11))
+
+    def test_race_lines_are_repeatable_and_keep_the_old_signature(self):
+        world = run.new_world(9, 1)
+        record = {"seed": 9, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        while world.turn <= 27:
+            run.play_turn(world, record, True, {})
+        names = {run.AI_CLUBS[c]: commentary.COACH[c] for c in run.AI_CLUBS}
+        result = world.results[-1]
+        self.assertEqual(commentary.race_lines(result, names), commentary.race_lines(result, names, seed=0))
+        self.assertEqual(commentary.race_lines(result, names, seed=9), commentary.race_lines(result, names, seed=9))
+        self.assertNotEqual(commentary.race_lines(result, names, seed=1), commentary.race_lines(result, names, seed=2))
+
+    def test_intros_vary_over_a_season(self):
+        intros = [lines[0] for lines in demo_season_lines(9)]
+        openings = {next(i for i, t in enumerate(commentary.WEEK_INTRO)
+                         if intro.startswith(t.split("{")[0])) for intro in intros}
+        self.assertGreaterEqual(len(openings), 3)
+        self.assertGreater(len({intro.split(",")[0] for intro in intros}), 3)
+
+    def test_week_sentence_cap_and_speech_friendly_text(self):
+        for lines in demo_season_lines(9) + demo_season_lines(12):
+            self.assertLessEqual(sum(commentary.sentence_count(t) for t in lines), commentary.MAX_SENTENCES)
+            for t in lines:
+                for bad in ("+", "%", "_", "K1", "K2", "K4", " x1", "(A"):
+                    self.assertNotIn(bad, t)
+
+    def test_head_to_head_and_lead_change(self):
+        world = run.new_world(9, 1)
+        record = {"seed": 9, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        while world.turn <= 27:
+            entry = run.play_turn(world, record, True, {})
+        now = world.history[-1]["clubs"]
+        gap = abs(now["claude"]["points"] - now["codex"]["points"])
+        self.assertGreater(gap, 0)
+        lines = commentary.week_lines(world, entry, run.AI_CLUBS)
+        h2h = [t for t in lines if "Claude" in t and "Codex" in t and f"{gap} points" in t]
+        self.assertEqual(len(h2h), 1)
+        leader = "Claude" if now["claude"]["points"] > now["codex"]["points"] else "Codex"
+        before = world.history[-2]["clubs"]
+        before[leader.lower()]["points"], before["codex" if leader == "Claude" else "claude"]["points"] = 0, 5
+        changed = commentary.week_lines(world, entry, run.AI_CLUBS)
+        self.assertTrue(any(t in " ".join(changed) for t in ("lead change", "changed hands", "Big swing")))
+
+    def test_photo_finish_close_finish_and_upset(self):
+        lanes = [{"place": i + 1, "club": c, "club_id": c.lower(), "time": t, "status": None, "reached": "final"}
+                 for i, (c, t) in enumerate([("Minnow", 100.0), ("Pike", 100.2), ("Otterburn Kayak Club", 101.5)])]
+        result = {"season": 2, "turn": 31, "name": "Regional Regatta", "conditions": "a headwind",
+                  "events": {"W_K2_500": lanes}}
+        names = {"Otterburn Kayak Club": "Claude"}
+        text = commentary.race_lines(result, names, seed=3)["W_K2_500"]["result"]
+        self.assertIn("0.20 seconds", text)
+        self.assertTrue(any(w in text for w in ("Photo finish", "photo finish", "What a finish")))
+        self.assertIn("1 minute 40.0", text)
+        self.assertNotIn("K2", commentary.race_lines(result, names)["W_K2_500"]["intro"])
+        lanes[1]["time"] = 101.0                                          # a clear win: no photo
+        text = commentary.race_lines(result, names, seed=3)["W_K2_500"]["result"]
+        self.assertNotIn("0.20", text)
+        self.assertNotIn("hoto", text)
+        places = {"minnow": 8, "pike": 1, "otterburn kayak club": 2, "a": 3, "b": 4, "c": 5, "d": 6, "e": 7}
+        text = commentary.race_lines(result, names, seed=3, places=places)["W_K2_500"]["result"]
+        self.assertIn("8th in the league", text)
+
+    def test_milestones(self):
+        weeks = demo_season_lines(9)
+        self.assertTrue(any(w in " ".join(weeks[25]) for w in ("halfway", "Halfway", "Half the season")))
+        self.assertTrue(any(w in " ".join(weeks[48]) for w in ("3 weeks", "run-in")))
+        self.assertTrue(any(w in " ".join(weeks[51]) for w in ("champions", "Champions")))
 
     def test_time_words(self):
         self.assertEqual(commentary.time_words(101.23), "1 minute 41.2")

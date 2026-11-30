@@ -128,7 +128,11 @@ def make_voice(world, entry, voice, previous):
     if result and (result["season"], result["turn"]) == (entry["season"], entry["turn"]):
         names = {run.AI_CLUBS[cid]: commentary.COACH[cid] for cid in run.AI_CLUBS}
         race = {"key": key, "events": {}}
-        for event, parts in commentary.race_lines(result, names).items():
+        # league places before this meet, so the commentary can call an upset
+        before = world.history[-2]["clubs"] if len(world.history) > 1 else None
+        places = ({cid: 1 + sum(1 for o in before.values() if o["points"] > c["points"])
+                   for cid, c in before.items()} if before else None)
+        for event, parts in commentary.race_lines(result, names, seed=world.seed, places=places).items():
             race["events"][event] = {p: {"text": t, "stem": f"r{entry['season']}_{entry['turn']}_{event}_{p}"}
                                      for p, t in parts.items()}
             items += list(race["events"][event].values())
