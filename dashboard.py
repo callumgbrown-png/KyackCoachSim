@@ -2,7 +2,7 @@
 
   python dashboard.py [--port 8765]
 
-Serves only: the page (dashboard.html), runs/live/state.json, status.json and voice.json, and the
+Serves only: the page (dashboard.html), the promotion studio (league-promotion.html), runs/live/state.json, status.json and voice.json, and the
 commentary clips runs/live/audio/<w|r>*.(wav|mp3), all written by live.py. Nothing else in the folder is reachable (match records hold the coaches' notebooks).
 Point an OBS "Browser" source at the address, 1920 x 1080.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 FILES = {"/": (HERE / "dashboard.html", "text/html; charset=utf-8"),
+         "/league-promotion.html": (HERE / "league-promotion.html", "text/html; charset=utf-8"),
          "/state.json": (HERE / "runs" / "live" / "state.json", "application/json"),
          "/status.json": (HERE / "runs" / "live" / "status.json", "application/json"),
          "/voice.json": (HERE / "runs" / "live" / "voice.json", "application/json")}

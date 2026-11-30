@@ -91,7 +91,8 @@ raise it; fatigue, monotony, being left out, injury and debt lower it).
 FACILITIES (levels 1-{MAX_LEVEL}, {MAX_UPGRADES_PER_TURN} upgrade/week, +70/week upkeep per level): {"; ".join(f"{k}: {v}" for k, v in FACILITIES.items())}.
 MONEY: income grows with reputation; costs are running costs, upkeep and entry fees; debt hurts morale and reputation.
 
-DILEMMAS: most weeks without a meet bring a "dilemma" card (the same for every club) with options; answer
+DILEMMAS: there is rarely a free or always-right answer, so judge each one against your money, squad morale
+and next meet. Most weeks without a meet bring a "dilemma" card (rivals usually face a different one from yours) with options; answer
 "dilemma": "<option>" or the default applies. Choices move hidden athlete trust (which changes how many sessions
 they actually do), morale, money, reputation and load; some carry hidden truths (a sore shoulder may be real).
 Camps: 2 weeks with no school, work or exams and training counted x{CAMP_DOSE}, paid per athlete.

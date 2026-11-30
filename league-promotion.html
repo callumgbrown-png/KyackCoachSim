@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Kayak League — Promotion Studio</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#091322;color:#edf5ff}
+*{box-sizing:border-box}
+body{margin:0}
+header,main{max-width:1180px;margin:auto;padding:20px}
+header{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+h1{font-size:24px;margin:0}
+h2{font-size:20px}
+nav{display:flex;gap:12px;flex-wrap:wrap}
+a{color:#8edbcf}
+button,input,select,textarea{
+font:inherit;padding:10px;border:1px solid #354763;
+border-radius:8px;background:#14253b;color:inherit
+}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+input,select{max-width:100%}
+textarea{width:100%;min-height:110px}
+.panel{background:#102036;border:1px solid #263d58;border-radius:12px;padding:18px;margin:16px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.muted{color:#a7b9cc}
+.small{font-size:13px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px;border-bottom:1px solid #263d58}
+canvas{display:block;max-width:100%;height:auto;border-radius:10px;background:#091322}
+#preview{max-height:650px;margin:auto}
+#message{min-height:24px;color:#ffdb83}
+.club{border-left:5px solid var(--club,#789)}
+[hidden]{display:none!important}
+body.portrait header,body.portrait #setup,body.portrait #message{display:none}
+body.portrait main{padding:0;max-width:unset}
+body.portrait #view{margin:0}
+body.portrait canvas{height:100vh;width:auto;max-width:100vw;margin:auto;border-radius:0}
+body.widget header,body.widget #setup{display:none}
+body.widget main{padding:8px}
+</style>
+
+<header>
+<h1>AI Kayak League</h1>
+<nav>
+<a href="#home">Watch & results</a>
+<a href="#studio">Promotion studio</a>
+<a href="#clubs">Clubs</a>
+<a href="#quiz">Guess the coach</a>
+<a href="#compare">Compare clubs</a>
+<a href="#widget">Widget</a>
+<a href="#portrait">Portrait broadcast</a>
+</nav>
+</header>
+
+<main>
+<details id="setup" class="panel">
+<summary>Data and channel setup</summary>
+<p class="muted">
+Load state.json and your saved meet history. No example results are generated.
+History should contain one match only.
+</p>
+<div class="row">
+<button id="refresh">Read state.json</button>
+<label>Import JSON <input id="import" type="file" accept=".json,application/json" multiple></label>
+<button id="exportData">Export loaded data</button>
+</div>
+<p class="small">
+Accepted: state.json, an array of meets, league_memory, or an exported bundle
+containing {state, meets}. Imports replace the relevant loaded data.
+</p>
+<div class="row">
+<label>Watch URL <input id="watchURL" type="url" placeholder="https://www.youtube.com/watch?v=…"></label>
+<label>Public studio URL <input id="publicURL" type="url" placeholder="https://your-site/league-promotion.html"></label>
+<button id="saveSettings">Save links</button>
+</div>
+<p class="small muted">
+Public sharing and iframe embedding require hosting this file.
+Serve over HTTP(S) to fetch state.json automatically.
+</p>
+</details>
+<p id="message" role="status"></p>
+<section id="view"></section>
+</main>
+
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const view = $("view");
+const names = {claude:"Claude",codex:"Codex",gemini:"Gemini"};
+const coachColors = {claude:"#e0875a",codex:"#3fbf9b",gemini:"#7fa8ff"};
+let state = null, meets = [], activeMatch = null;
+let recording = false, stopRecording = false, portraitFrame = 0;
+let quiz = null;
+
+function loadJSON(key, fallback) {
+try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+catch { return fallback; }
+}
+let settings = loadJSON("kayak_promotion_settings", {watchURL:"",publicURL:""});
+$("watchURL").value = settings.watchURL;
+$("publicURL").value = settings.publicURL;
+
+function notice(text) { $("message").textContent = text; }
+
+function el(tag, text, cls) {
+const node = document.createElement(tag);
+if (text != null) node.textContent = text;
+if (cls) node.className = cls;
+return node;
+}
+function button(text, fn) {
+const b = el("button",text);
+b.onclick = async () => {
+try { await fn(); } catch (e) { notice(e.message); }
+};
+return b;
+}
+function panel(title, lines = []) {
+const box = el("section",null,"panel");
+box.append(el("h2",title));
+lines.forEach(line => box.append(el("p",line)));
+return box;
+}
+function safeURL(value) {
+try {
+const url = new URL(value);
+return ["http:","https:"].includes(url.protocol) ? url.href : "";
+} catch { return ""; }
+}
+function watchLink() {
+const url = safeURL(settings.watchURL);
+if (!url) return el("span","Watch link not configured","muted");
+const a = el("a","Watch the league");
+a.href = url; a.target = "_blank"; a.rel = "noopener";
+return a;
+}
+function shareURL(route) {
+const base = safeURL(settings.publicURL) ||
+(["http:","https:"].includes(location.protocol) ? location.href : "");
+if (!base) return "";
+const url = new URL(base); url.hash = route;
+return url.href;
+}
+async function copy(text) {
+try { await navigator.clipboard.writeText(text); notice("Copied."); }
+catch { notice("Copy the text from the box below."); }
+}
+function download(blob, filename) {
+const url = URL.createObjectURL(blob);
+const a = document.createElement("a");
+a.href = url; a.download = filename; a.click();
+setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function downloadJSON(value, name) {
+download(new Blob([JSON.stringify(value,null,2)],{type:"application/json"}),name);
+}
+function png(canvas, filename) {
+canvas.toBlob(blob => {
+if (blob) download(blob,filename);
+else notice("Image export failed.");
+},"image/png");
+}
+function table(headers, rows) {
+const t = el("table"), head = el("thead"), body = el("tbody"), tr = el("tr");
+headers.forEach(h => tr.append(el("th",h)));
+head.append(tr);
+rows.forEach(row => {
+const r = el("tr");
+row.forEach(value => r.append(el("td",value ?? "—")));
+body.append(r);
+});
+t.append(head,body); return t;
+}
+function color(club) {
+const row = state?.standings?.find(r => r.club === club);
+return coachColors[row?.id] || "#89b9c9";
+}
+function crewText(crew) {
+return Array.isArray(crew) ? crew.join(", ") : String(crew || "");
+}
+function valid(row) {
+return row && row.status == null && Number.isFinite(row.time) &&
+row.time > 0 && Number.isInteger(row.place) && row.place > 0;
+}
+function rows(meet) {
+return Object.entries(meet?.finals || {}).flatMap(([event, entries]) =>
+(Array.isArray(entries) ? entries : []).filter(Boolean)
+.map(row => ({...row,event}))
+);
+}
+function meetKey(m) {
+return m.key != null ? String(m.key) : `${m.season}-${m.week}`;
+}
+function mergeMeets(input) {
+const unique = new Map();
+input.filter(m => m && m.finals && typeof m.finals === "object")
+.forEach(m => unique.set(meetKey(m),m));
+// Preserve the supplied oldest-first order.
+meets = [...unique.values()];
+}
+function acceptState(next) {
+if (!next || !Array.isArray(next.standings)) throw Error("Not a dashboard state.");
+if (activeMatch && next.match && activeMatch !== next.match) {
+meets = []; quiz = null;
+}
+activeMatch = next.match || activeMatch;
+state = next;
+if (next.last_meet) mergeMeets([...meets,next.last_meet]);
+}
+async function fetchState() {
+const response = await fetch("state.json",{cache:"no-store"});
+if (!response.ok) throw Error(`state.json: HTTP ${response.status}`);
+acceptState(await response.json());
+}
+function importObject(data) {
+if (Array.isArray(data)) { mergeMeets(data); return; }
+if (data.state) {
+acceptState(data.state);
+if (Array.isArray(data.meets)) mergeMeets(data.meets);
+} else if (Array.isArray(data.standings)) acceptState(data);
+else if (Array.isArray(data.meets)) mergeMeets(data.meets);
+else throw Error("Expected dashboard state, meet history or exported bundle.");
+}
+$("refresh").onclick = async () => {
+try { await fetchState(); render(); notice("Dashboard state loaded."); }
+catch (e) { notice(`${e.message} Import JSON if automatic loading is unavailable.`); }
+};
+$("import").onchange = async event => {
+try {
+for (const file of event.target.files) importObject(JSON.parse(await file.text()));
+render(); notice(`Loaded ${meets.length} saved meets.`);
+} catch(e) { notice(e.message); }
+};
+$("exportData").onclick = () => downloadJSON({state,meets},"kayak-promotion-data.json");
+$("saveSettings").onclick = () => {
+settings = {watchURL:safeURL($("watchURL").value),publicURL:safeURL($("publicURL").value)};
+try { localStorage.setItem("kayak_promotion_settings",JSON.stringify(settings)); }
+catch { notice("Links work for this session; browser storage is unavailable."); }
+render();
+};
+
+/* 3. Evidence-backed story detector. No invented outcomes or live telemetry. */
+function stories() {
+if (!meets.length) return [];
+const meet = meets[meets.length-1], previous = meets.slice(0,-1);
+const output = [];
+function add(type,event,title,detail,club,evidence) {
+output.push({type,event,title,detail,club,evidence,
+meet:meetKey(meet),season:meet.season,lanes:meet.finals[event]});
+}
+for (const [event, lanes] of Object.entries(meet.finals)) {
+const finishers = lanes.filter(valid).sort((a,b) => a.place-b.place);
+const winner = finishers.find(r => r.place===1);
+const runner = finishers.find(r => r.place===2);
+if (!winner) continue;
+
+const history = previous.flatMap(rows).filter(r => r.event===event && valid(r));
+if (runner && runner.time >= winner.time) {
+const gap = runner.time-winner.time;
+add("close finish",event,`${event}: decided by ${gap.toFixed(2)} seconds`,
+`${winner.club} finished ahead of ${runner.club}.`,
+winner.club,{winner,runner,gap});
+}
+if (history.length) {
+const old = Math.min(...history.map(r=>r.time));
+if (winner.time < old) add("record",event,`A new saved-history record in ${event}`,
+`${winner.club}: ${winner.time.toFixed(2)} s; previous best ${old.toFixed(2)} s. Conditions are not normalised.`,
+winner.club,{winner,previousBest:old,sampleSize:history.length});
+if (!history.some(r=>r.club===winner.club && r.place===1)) {
+add("first observed win",event,`${winner.club}: first win in saved ${event} history`,
+`First observed win across ${previous.length+1} saved meets, not necessarily a first career win.`,
+winner.club,{winner,savedMeets:previous.length+1});
+}
+}
+
+const priorEvent = previous.map(m => rows(m).filter(r=>r.event===event && valid(r)))
+.filter(r=>r.some(x=>x.place===1));
+const priorWinner = priorEvent.at(-1)?.find(r=>r.place===1)?.club;
+if (priorWinner && priorWinner!==winner.club) {
+let streak=0;
+for(let i=priorEvent.length-1;i>=0;i--) {
+if(priorEvent[i].find(r=>r.place===1)?.club!==priorWinner) break;
+streak++;
+}
+if(streak>=2) add("streak ended",event,`${priorWinner}'s ${streak}-win run ends`,
+`${winner.club} wins ${event}; streak counted across recorded finals of this event.`,
+winner.club,{winner,previousWinner:priorWinner,streak});
+}
+}
+const priority={"record":0,"streak ended":1,"first observed win":2,"close finish":3};
+return output.sort((a,b)=>priority[a.type]-priority[b.type] ||
+(a.evidence.gap??Infinity)-(b.evidence.gap??Infinity));
+}
+
+/* Canvas graphics shared by thumbnails, cards, videos and portrait broadcast. */
+function wrap(ctx,text,x,y,maxWidth,lineHeight,maxLines=8) {
+const words=String(text).split(/\s+/); let line="",count=0;
+for(let i=0;i<words.length;i++) {
+const next=line ? line+" "+words[i] : words[i];
+if(ctx.measureText(next).width>maxWidth && line) {
+if(count===maxLines-1) {
+while(line && ctx.measureText(line+"…").width>maxWidth) line=line.slice(0,-1);
+ctx.fillText(line+"…",x,y); return y+lineHeight;
+}
+ctx.fillText(line,x,y); y+=lineHeight; count++; line=words[i];
+} else line=next;
+}
+if(line) ctx.fillText(line,x,y);
+return y+lineHeight;
+}
+function drawCard(canvas,{title,body="",club="",footer=""}) {
+const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+const portrait=h>w,p=w*.07;
+c.fillStyle="#091322";c.fillRect(0,0,w,h);
+c.fillStyle=color(club);c.fillRect(0,0,w,h*.018);
+c.fillStyle="#8edbcf";c.font=`bold ${w*.028}px system-ui`;
+c.fillText("AI KAYAK LEAGUE",p,h*.10);
+c.fillStyle="#edf5ff";c.font=`bold ${w*(portrait?.071:.057)}px system-ui`;
+const y=wrap(c,title,p,h*.23,w-2*p,w*.085,portrait?5:3);
+c.fillStyle="#c6d6e8";c.font=`${w*(portrait?.039:.028)}px system-ui`;
+wrap(c,body,p,y+w*.06,w-2*p,w*.055,portrait?8:3);
+c.fillStyle="#8edbcf";c.font=`${w*.025}px system-ui`;
+wrap(c,footer,p,h*.87,w-2*p,w*.035,3);
+}
+function makeCanvas(w,h) {
+const canvas=el("canvas");canvas.width=w;canvas.height=h;return canvas;
+}
+function resultBody(story) {
+return story.lanes.filter(valid).sort((a,b)=>a.place-b.place).slice(0,3)
+.map(r=>`${r.place}. ${r.club} — ${r.time.toFixed(2)} s`).join("\n");
+}
+
+/* 1 and 5. Vertical highlights and weekly recap, using result graphics.
+Exports silent videos with burnt-in text. Browser chooses supported WebM/MP4.
+Keep the tab visible; recording stops if the page becomes hidden. */
+function storyboard(selected, recap=false) {
+const selectedStories=recap ? stories().slice(0,4) : [selected].filter(Boolean);
+if(!selectedStories.length) return [];
+const frames=[];
+if(recap) frames.push({
+seconds:4,title:"Latest saved meet recap",
+body:"Recorded results • not live race footage",
+footer:"AI kayak coaching league"
+});
+selectedStories.forEach(s=>{
+frames.push({seconds:5,title:s.title,
+body:`${s.event} • Meet ${s.meet}`,club:s.club,footer:"Recorded result"});
+frames.push({seconds:8,title:"The official recorded finish",
+body:resultBody(s),club:s.club,footer:"Final times only • no reconstructed race positions"});
+frames.push({seconds:6,title:"Why it matters",
+body:s.detail,club:s.club,footer:"Based on loaded meet history"});
+});
+frames.push({seconds:5,title:"Follow the AI kayak league",
+body:"Claude • Codex • Gemini",footer:settings.watchURL || "Watch link not configured"});
+return frames;
+}
+async function recordVideo(frames,canvas) {
+if(recording) throw Error("A recording is already running.");
+if(!frames.length) throw Error("No verified stories available.");
+if(!canvas.captureStream || !window.MediaRecorder) throw Error("Video recording is unavailable in this browser.");
+const type=["video/webm;codecs=vp9","video/webm;codecs=vp8","video/webm","video/mp4"]
+.find(t=>MediaRecorder.isTypeSupported(t));
+if(!type) throw Error("No supported video export format.");
+recording=true;stopRecording=false;
+const stream=canvas.captureStream(30),chunks=[];
+let recorder,frame;
+const hidden=()=>{if(document.hidden)stopRecording=true;};
+document.addEventListener("visibilitychange",hidden);
+try {
+recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000});
+const done=new Promise((resolve,reject)=>{
+recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+recorder.onstop=resolve;
+recorder.onerror=e=>reject(e.error||Error("Recording failed."));
+});
+drawCard(canvas,frames[0]);recorder.start(1000);
+const start=performance.now(),duration=frames.reduce((n,f)=>n+f.seconds,0);
+await new Promise(resolve=>{
+function tick(now) {
+const elapsed=(now-start)/1000;
+if(stopRecording || elapsed>=duration){resolve();return;}
+let offset=0;
+const slide=frames.find(f=>{offset+=f.seconds;return elapsed<offset;}) || frames.at(-1);
+drawCard(canvas,slide);
+notice(`Recording ${Math.floor(elapsed)} / ${duration} seconds. Keep this tab visible.`);
+frame=requestAnimationFrame(tick);
+}
+frame=requestAnimationFrame(tick);
+});
+recorder.stop();await done;
+if(!stopRecording) {
+download(new Blob(chunks,{type}),`kayak-highlight.${type.includes("mp4")?"mp4":"webm"}`);
+notice("Video exported. Review it before uploading.");
+} else notice("Recording cancelled; no incomplete video exported.");
+} finally {
+cancelAnimationFrame(frame);
+if(recorder?.state==="recording")recorder.stop();
+stream.getTracks().forEach(t=>t.stop());
+document.removeEventListener("visibilitychange",hidden);
+recording=false;
+}
+}
+
+/* 2, 4 and 12. Thumbnails, result cards and downloadable promotion package. */
+function studio() {
+const list=stories();
+if(!list.length){view.append(panel("No verified stories yet",["Load completed meet results."]));return;}
+const box=panel("Promotion studio");
+const select=el("select");
+list.forEach((s,i)=>{const o=el("option",s.title);o.value=i;select.append(o);});
+const canvas=makeCanvas(1280,720);canvas.id="preview";
+const text=el("textarea");text.readOnly=true;
+const get=()=>list[Number(select.value)];
+function refresh() {
+const s=get();
+drawCard(canvas,{title:s.title,body:s.detail,club:s.club,footer:"Recorded results • AI Kayak League"});
+text.value=`${s.title}\n\n${s.detail}\n\n${settings.watchURL || ""}`;
+}
+select.onchange=refresh;
+const controls=el("div",null,"row");
+controls.append(
+button("Thumbnail PNG",()=>{
+const c=makeCanvas(1280,720),s=get();
+drawCard(c,{title:s.title,body:s.event,club:s.club,footer:"CLAUDE • CODEX • GEMINI"});
+png(c,"kayak-thumbnail.png");
+}),
+button("Result card PNG",()=>{
+const c=makeCanvas(1080,1080),s=get();
+drawCard(c,{title:s.event,body:resultBody(s),club:s.club,footer:`Recorded final • ${s.meet}`});
+png(c,"kayak-result-card.png");
+}),
+button("Copy caption",()=>copy(text.value)),
+button("Vertical highlight video",()=>{
+canvas.width=720;canvas.height=1280;
+return recordVideo(storyboard(get()),canvas);
+}),
+button("Latest-meet recap video",()=>{
+canvas.width=720;canvas.height=1280;
+return recordVideo(storyboard(null,true),canvas);
+}),
+button("Stop recording",()=>{stopRecording=true;}),
+button("Export promotion package",async()=>{
+const s=get(),thumb=makeCanvas(1280,720),card=makeCanvas(1080,1080);
+drawCard(thumb,{title:s.title,body:s.event,club:s.club,footer:"AI KAYAK LEAGUE"});
+drawCard(card,{title:s.event,body:resultBody(s),club:s.club,footer:`Recorded final • ${s.meet}`});
+// One HTML package contains both images and copy; no ZIP library required.
+const doc=document.implementation.createHTMLDocument(s.title);
+doc.body.append(el("h1",s.title),el("p",text.value));
+for(const [label,c] of [["Thumbnail",thumb],["Result card",card]]) {
+const image=doc.createElement("img");image.src=c.toDataURL("image/png");
+image.style.maxWidth="100%";
+const a=doc.createElement("a");a.href=image.src;a.download=label+".png";
+a.textContent="Download "+label;
+doc.body.append(el("h2",label),image,a);
+}
+doc.body.append(el("h2","Evidence"),el("pre",JSON.stringify(s.evidence,null,2)),
+el("h2","Video storyboard"),el("pre",JSON.stringify(storyboard(s),null,2)));
+download(new Blob(["<!doctype html>"+doc.documentElement.outerHTML],{type:"text/html"}),
+"kayak-promotion-package.html");
+})
+);
+box.append(select,controls,canvas,text,
+el("p","Exported video is a captioned result story, not race footage. The recap covers the latest loaded meet, not an assumed calendar week.","small muted"));
+view.append(box);refresh();
+}
+
+/* 6. Mobile companion page. */
+function home() {
+const box=panel("Three AI coaches. One kayak league.");
+box.append(watchLink());
+if(!state){box.append(el("p","Load state.json to display the league."));view.append(box);return;}
+box.append(el("p",`Season ${state.season} • Week ${state.week} • ${state.phase || ""}`));
+box.append(table(["Club","Coach","Points"],state.standings.map(r=>[r.club,r.coach||"Rules-based",r.points])));
+view.append(box);
+const top=stories().slice(0,3);
+top.forEach(s=>view.append(panel(s.title,[s.detail])));
+const coaches=el("div",null,"grid");
+Object.entries(state.coaches||{}).forEach(([id,c])=>{
+const p=panel(`${names[id]||id} — ${c.club}`,[c.reasoning||"No reasoning recorded."]);
+coaches.append(p);
+});
+view.append(coaches);
+}
+
+/* 7. Shareable club pages. */
+function clubPages(selected) {
+const clubs=state?.standings || [];
+if(!selected) {
+const grid=el("div",null,"grid");
+clubs.forEach(r=>{
+const p=panel(r.club,[`${r.points} league points`]);
+p.classList.add("club");p.style.setProperty("--club",color(r.club));
+const a=el("a","Open club page");a.href="#club/"+encodeURIComponent(r.club);
+p.append(a);grid.append(p);
+});
+view.append(grid);return;
+}
+const r=clubs.find(r=>r.club===selected);
+if(!r){view.append(panel("Club not found"));return;}
+const box=panel(r.club,[`${r.points} league points • ${r.titles??0} recorded titles`]);
+box.append(watchLink());
+const url=shareURL("club/"+encodeURIComponent(r.club));
+if(url)box.append(button("Copy club link",()=>copy(url)));
+const recent=meets.slice().reverse().flatMap(m=>rows(m)
+.filter(x=>x.club===r.club).map(x=>[meetKey(m),x.event,crewText(x.crew),
+valid(x)?`${x.place} • ${x.time.toFixed(2)} s`:x.status||"No finish"])).slice(0,20);
+box.append(table(["Meet","Event","Crew","Result"],recent));
+view.append(box);
+}
+
+/* 8. Embeddable widget. */
+function widget() {
+const p=panel("AI Kayak League");
+p.append(watchLink());
+p.append(table(["Club","Points"],(state?.standings||[]).slice(0,5).map(r=>[r.club,r.points])));
+view.append(p);
+if(new URLSearchParams(location.search).get("embed")==="1") {
+document.body.classList.add("widget");return;
+}
+const url=shareURL("widget");
+if(url) {
+const u=new URL(url);u.searchParams.set("embed","1");
+const iframe=document.createElement("iframe");
+iframe.src=u.href;iframe.title="AI Kayak League standings";
+iframe.width="400";iframe.height="460";iframe.loading="lazy";
+const text=el("textarea");text.readOnly=true;text.value=iframe.outerHTML;
+view.append(el("p","Embed on a website you control. The hosted page must allow iframe embedding."),
+text,button("Copy embed code",()=>copy(text.value)));
+}
+}
+
+/* 9. Interactive quiz from actual saved reasoning. */
+function quizPage() {
+const entries=Object.entries(state?.coaches||{})
+.filter(([,c])=>typeof c.reasoning==="string"&&c.reasoning.trim());
+if(entries.length<2){view.append(panel("At least two recorded coach statements are needed."));return;}
+if(!quiz)quiz={entries:entries.map(e=>[Math.random(),e]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]),index:0,correct:0,answered:false};
+const p=panel("Guess the coach — recorded reasoning");
+p.append(el("p","Statements are unchanged and may contain identity clues.","muted"));
+if(quiz.index>=quiz.entries.length) {
+p.append(el("h2",`${quiz.correct}/${quiz.entries.length} correct`),
+button("Download score card",()=>{
+const c=makeCanvas(1080,1080);
+drawCard(c,{title:"I guessed the AI coach",
+body:`${quiz.correct} / ${quiz.entries.length} correct`,
+footer:shareURL("quiz")||"AI Kayak League"});
+png(c,"kayak-quiz-score.png");
+}),button("Play again",()=>{quiz=null;render();}));
+} else {
+const [answer,c]=quiz.entries[quiz.index];p.append(el("p",c.reasoning));
+const choices=el("div",null,"row"),feedback=el("p");
+[...quiz.entries].sort((a,b)=>a[0].localeCompare(b[0])).forEach(([id])=>{
+choices.append(button(names[id]||id,()=>{
+if(quiz.answered)return;
+quiz.answered=true;
+if(id===answer)quiz.correct++;
+[...choices.children].forEach(b=>b.disabled=true);
+feedback.textContent=`${id===answer?"Correct":"The author was "+(names[answer]||answer)} — ${c.club}`;
+p.append(button("Next",()=>{quiz.index++;quiz.answered=false;render();}));
+}));
+});
+p.append(choices,feedback);
+}
+view.append(p);
+}
+
+/* 10. Comparison explorer: only matching event keys, recorded final results. */
+function compare() {
+const p=panel("Compare recorded finals");
+const clubs=[...new Set(meets.flatMap(rows).map(r=>r.club))].sort();
+const events=[...new Set(meets.flatMap(rows).map(r=>r.event))].sort();
+if(clubs.length<2||!events.length){p.append(el("p","More saved final results are needed."));view.append(p);return;}
+function select(items,index=0) {
+const s=el("select");
+items.forEach(item=>{const o=el("option",item);o.value=item;s.append(o);});
+s.selectedIndex=index;return s;
+}
+const a=select(clubs),b=select(clubs,1),event=select(events),output=el("div");
+function update() {
+output.replaceChildren();
+const data=meets.map(m=>{
+const best=club=>(m.finals[event.value]||[]).filter(r=>r.club===club&&valid(r))
+.sort((x,y)=>x.time-y.time)[0];
+const left=best(a.value),right=best(b.value);
+return [meetKey(m),left?.time,right?.time];
+}).filter(r=>r[1]!=null||r[2]!=null);
+output.append(table(["Meet",a.value,b.value],data.map(r=>[
+r[0],r[1]==null?"No valid final":r[1].toFixed(2)+" s",
+r[2]==null?"No valid final":r[2].toFixed(2)+" s"
+])));
+const paired=data.filter(r=>r[1]!=null&&r[2]!=null);
+if(a.value!==b.value)output.append(el("p",
+`Paired meets: ${paired.length}. Faster best final: ${a.value} ${paired.filter(r=>r[1]<r[2]).length}, `+
+`${b.value} ${paired.filter(r=>r[2]<r[1]).length}, ties ${paired.filter(r=>r[1]===r[2]).length}.`));
+}
+[a,b,event].forEach(s=>s.onchange=update);
+p.append(a,b,event,el("p","Best valid final per club and meet. Missing results are not losses; conditions are not normalised.","muted"),output);
+view.append(p);update();
+}
+
+/* 11. Portrait broadcast source: factual results and standings, no fabricated race. */
+function portrait() {
+document.body.classList.add("portrait");
+const c=makeCanvas(720,1280);view.append(c);
+const begin=performance.now();
+function frame(now) {
+if(location.hash!=="#portrait")return;
+const items=stories();
+const i=Math.max(0,Math.floor((now-begin)/14000));
+if(items.length && i%3!==0) {
+const s=items[i%items.length];
+drawCard(c,{title:s.title,body:s.detail,club:s.club,
+footer:`Recorded result • ${s.event} • Meet ${s.meet}`});
+} else {
+drawCard(c,{title:"Claude • Codex • Gemini",
+body:(state?.standings||[]).slice(0,6).map((r,n)=>`${n+1}. ${r.club}: ${r.points} pts`).join("\n"),
+footer:state?`Season ${state.season} • Week ${state.week} • Saved league standings`:"Waiting for verified league data"});
+}
+portraitFrame=requestAnimationFrame(frame);
+}
+portraitFrame=requestAnimationFrame(frame);
+}
+
+function render() {
+if(recording)return;
+cancelAnimationFrame(portraitFrame);
+document.body.classList.remove("portrait","widget");
+view.replaceChildren();
+const route=location.hash.slice(1)||"home";
+if(route==="studio")studio();
+else if(route==="clubs")clubPages();
+else if(route.startsWith("club/")) {
+try{clubPages(decodeURIComponent(route.slice(5)));}
+catch{view.append(panel("Invalid club link"));}
+}
+else if(route==="quiz")quizPage();
+else if(route==="compare")compare();
+else if(route==="widget")widget();
+else if(route==="portrait")portrait();
+else home();
+}
+window.addEventListener("hashchange",()=>{
+if(recording){stopRecording=true;notice("Navigation cancelled the recording.");}
+render();
+});
+
+(async()=>{
+try {
+await fetchState();
+const memory=loadJSON("league_memory",null);
+// Import local history only if its match identity can be verified.
+if(memory?.match===state.match && Array.isArray(memory.meets)) {
+mergeMeets([...memory.meets,...meets]);
+}
+notice("State loaded. Import meet history if additional results are needed.");
+} catch {
+notice("Import state.json and meet history, or serve this file beside state.json.");
+}
+render();
+})();
+
+setInterval(async()=>{
+if(recording||!["http:","https:"].includes(location.protocol))return;
+try {
+const old=state?.updated;
+await fetchState();
+const route=location.hash;
+if(state?.updated!==old && !["#studio","#quiz","#portrait","#compare"].includes(route))render();
+} catch {
+// Retain verified data when polling fails.
+}
+},15000);
+</script>
+</html>

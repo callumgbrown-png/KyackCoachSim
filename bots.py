@@ -80,13 +80,19 @@ CYCLE = [0.95, 1.05, 1.15, 0.75]    # three building weeks and one easier week
 
 # Each personality's answer to the weekly dilemma card (dilemmas.CARDS); missing = the card's default.
 DILEMMA_CHOICES = {
-    "grinder": {"rest_request": "refuse", "exam_stress": "refuse", "race_up": "yes", "camp_offer": "all"},
-    "racer": {"sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "push_on"},
-    "academy": {"rest_request": "grant", "race_up": "yes", "camp_offer": "juniors", "media_day": "accept",
+    "grinder": {"boat_damage": "repair", "lake_closed": "push", "extra_sessions": "all_in", "squad_row": "back_squad", "virus_scare": "ignore", 
+                "rest_request": "refuse", "exam_stress": "refuse", "race_up": "yes", "camp_offer": "all"},
+    "racer": {"boat_damage": "repair", "lake_closed": "hire", "coach_course": "send", "extra_sessions": "measured", 
+                "sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "push_on"},
+    "academy": {"parents_worry": "agree", "open_day": "juniors_only", "squad_fund": "half", "squad_row": "back_athlete", 
+                "rest_request": "grant", "race_up": "yes", "camp_offer": "juniors", "media_day": "accept",
                 "sore_shoulder": "rest"},
-    "cautious": {"rest_request": "grant", "sore_shoulder": "scan"},
-    "engineer": {"sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "scan"},
-    "balanced": {"camp_offer": "all", "media_day": "accept", "sore_shoulder": "scan"},
+    "cautious": {"parents_worry": "meet", "virus_scare": "cancel", "extra_sessions": "no", "lake_closed": "gym", 
+                "rest_request": "grant", "sore_shoulder": "scan"},
+    "engineer": {"boat_damage": "repair", "coach_course": "send", "virus_scare": "test_all", 
+                "sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "scan"},
+    "balanced": {"squad_fund": "half", "open_day": "whole_squad", "parents_worry": "meet", "extra_sessions": "measured", 
+                "camp_offer": "all", "media_day": "accept", "sore_shoulder": "scan"},
 }
 
 

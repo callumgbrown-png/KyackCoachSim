@@ -1658,20 +1658,72 @@ class DilemmaTests(unittest.TestCase):
                             for c in world.clubs})
         self.fail(f"no {kind} card found")
 
-    def test_every_club_gets_the_same_card_about_the_same_slot(self):
+    def test_coaches_get_different_cards_in_the_same_weeks(self):
         world = run.new_world(3, 1)
         seen = 0
-        while world.turn < 30:
+        for turn in range(1, 53):
+            world.turn = turn
             cards = {cid: dilemmas.draw(world, club) for cid, club in world.clubs.items()}
-            kinds = {c["kind"] if c else None for c in cards.values()}
-            self.assertEqual(len(kinds), 1)
-            slots = {[a["id"] for a in world.clubs[cid]["athletes"]].index(c["athlete"])
-                     for cid, c in cards.items() if c and c["athlete"]}
-            self.assertLessEqual(len(slots), 1)
-            seen += any(cards.values())
-            obs = {c: world.observation(c) for c in world.clubs}
-            world.step({c: bots.decide(obs[c], c if c in bots.PERSONALITIES else "balanced") for c in world.clubs})
-        self.assertGreater(seen, 5)
+            self.assertEqual(len({c is None for c in cards.values()}), 1)          # same weeks for all
+            if cards["claude"] is None:
+                continue
+            seen += 1
+            self.assertEqual(len({cards[cid]["kind"] for cid in run.AI_CLUBS}), len(run.AI_CLUBS), turn)
+            slots = {}
+            for cid, c in cards.items():
+                if c["athlete"]:
+                    ids = [a["id"] for a in world.clubs[cid]["athletes"]]
+                    slots.setdefault(c["kind"], set()).add(ids.index(c["athlete"]))
+            for kind, found in slots.items():
+                self.assertEqual(len(found), 1, kind)                              # same kind, same slot
+        self.assertGreater(seen, 15)
+
+    def test_no_coach_gets_a_kind_again_soon(self):
+        world = run.new_world(12, 1)
+        history = {cid: [] for cid in run.AI_CLUBS}
+        for turn in range(1, 53):
+            world.turn = turn
+            for cid in run.AI_CLUBS:
+                card = dilemmas.draw(world, world.clubs[cid])
+                if card:
+                    self.assertNotIn(card["kind"], history[cid][-dilemmas.COOLDOWN:], (cid, turn))
+                    history[cid].append(card["kind"])
+
+    def test_kinds_do_not_repeat_quickly_and_there_is_variety(self):
+        world = run.new_world(8, 1)
+        kinds = []
+        for turn in range(1, 53):
+            world.turn = turn
+            card = dilemmas.draw(world, world.clubs["claude"])
+            if card:
+                kinds.append(card["kind"])
+        self.assertGreaterEqual(len(set(kinds)), 10)
+        for i, kind in enumerate(kinds):
+            self.assertNotIn(kind, kinds[max(0, i - dilemmas.COOLDOWN):i])
+
+    def test_every_option_applies_and_defaults_cost_nothing(self):
+        for kind, spec in dilemmas.CARDS.items():
+            self.assertIn(spec["default"], spec["options"], kind)
+            self.assertNotIn((kind, spec["default"]), dilemmas.COSTS, kind)
+            for choice in spec["options"]:
+                world = run.new_world(6, 1)
+                club = world.clubs["claude"]
+                athlete = next(a for a in club["athletes"] if a["age"] <= 17)
+                card = {"kind": kind, "athlete": athlete["id"], "name": athlete["name"], "real": True,
+                        "meet": 27, "spreads": True, "also": [club["athletes"][0]["id"]]}
+                self.assertEqual(dilemmas.apply(world, club, card, choice), choice, (kind, choice))
+                self.assertGreaterEqual(club["money"], 0, (kind, choice))
+                self.assertTrue(dilemmas.view(card)["text"], kind)
+
+    def test_a_club_that_cannot_pay_gets_the_free_option(self):
+        for (kind, choice), cost in dilemmas.COSTS.items():
+            world = run.new_world(6, 1)
+            club = world.clubs["claude"]
+            club["money"] = cost - 1
+            athlete = club["athletes"][0]
+            card = {"kind": kind, "athlete": athlete["id"], "name": athlete["name"], "spreads": False, "also": []}
+            self.assertEqual(dilemmas.apply(world, club, card, choice), dilemmas.CARDS[kind]["default"])
+            self.assertEqual(club["money"], cost - 1)
 
     def test_no_cards_in_meet_weeks(self):
         world = run.new_world(1, 1)
