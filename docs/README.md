@@ -10,6 +10,7 @@ Start here, then read the page for the file you are working on. One turn is one 
 | [training.md](training.md) | `training.py` (workouts, TRIMP, fitness and fatigue, injury risk) and `monitoring.py` |
 | [ai-and-bots.md](ai-and-bots.md) | `coaches.py` (the Claude and Codex coaches and their prompt), `bots.py` (rule-based clubs), `run.py` (matches) |
 | [report-and-tests.md](report-and-tests.md) | `viewer.py` (HTML report) and `test_sim.py` |
+| `reports.py` | Weekly reports: `week_report` (Markdown appended to `runs/<match>-weekly.md`), `console_lines` (one line per AI club per week) and `club_summary` (the facts behind both). For the user only: never put it in a prompt. |
 | [research.md](research.md) | Published kayak research and open data. Partly applied (see the README table). |
 | [review-findings.md](review-findings.md) | Problems found by a code review, and which are fixed |
 | [realism-plan.md](realism-plan.md) | The phased plan, calibration targets and definition of "done" |

@@ -1275,3 +1275,40 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeeklyReportTests(unittest.TestCase):
+    def test_every_week_has_a_report_for_both_ai_clubs(self):
+        import reports
+        world = run.new_world(5, 1)
+        record = {"seed": 5, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        texts = []
+        while not world.finished:
+            entry = run.play_turn(world, record, True, {})
+            texts.append(reports.week_report(world, entry, run.AI_CLUBS))
+            self.assertEqual(len(reports.console_lines(world, entry, run.AI_CLUBS)), 2)
+        self.assertEqual(len(texts), 52)
+        for text in texts:
+            for name in run.AI_CLUBS.values():
+                self.assertIn(f"### {name}", text)
+        meet_weeks = [t for t in texts if "Meet: **" in t]
+        self.assertEqual(len(meet_weeks), len(engine.MEETS))
+        self.assertTrue(any("Gold:" in t for t in meet_weeks))
+        self.assertFalse(any(word in t for t in texts for word in ("None", "nan", "{")))
+
+    def test_points_and_money_changes_add_up(self):
+        import reports
+        world = run.new_world(6, 1)
+        record = {"seed": 6, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        total = {cid: 0 for cid in run.AI_CLUBS}
+        while not world.finished:
+            entry = run.play_turn(world, record, True, {})
+            for cid, name in run.AI_CLUBS.items():
+                total[cid] += reports.club_summary(world, entry, cid, name)["points_this_week"]
+        for cid in run.AI_CLUBS:
+            self.assertEqual(total[cid], world.history[-1]["clubs"][cid]["points"])
+
+    def test_ordinals(self):
+        import reports
+        self.assertEqual([reports.ordinal(n) for n in (1, 2, 3, 4, 8, 11, 12, 13, 21)],
+                         ["1st", "2nd", "3rd", "4th", "8th", "11th", "12th", "13th", "21st"])

@@ -16,6 +16,7 @@ import bots
 import coaches
 import training as tr
 from engine import DEFAULT_PLAN, MEETS, TURNS_PER_SEASON, World, week_info
+from reports import console_lines, week_report
 from viewer import write_report
 
 HERE = Path(__file__).parent
@@ -147,6 +148,10 @@ def main():
         world = new_world(seed, record["seasons"])
 
     report = path.with_suffix(".html")
+    weekly = path.with_name(path.stem + "-weekly.md")
+    if not weekly.exists():
+        demo_note = " (demo: stand-in rules in both AI seats)" if record["demo"] else ""
+        weekly.write_text(f"# Weekly reports, seed {record['seed']}{demo_note}\n\n", encoding="utf-8")
     total = record["seasons"] * TURNS_PER_SEASON
     print(f"Seed {record['seed']} | {record['seasons']} season(s) | save: {path.name}")
     played = 0
@@ -172,15 +177,16 @@ def main():
         record["log"].append(entry)
         save(path, record)
         write_report(world, record, AI_CLUBS, report)
+        with weekly.open("a", encoding="utf-8") as f:
+            f.write(week_report(world, entry, AI_CLUBS) + "\n")
+        for line in console_lines(world, entry, AI_CLUBS):
+            print(line)
         played += 1
-        if turn in MEETS:
-            for cid, name in AI_CLUBS.items():
-                print(f"  {name}: {world.clubs[cid]['points']} points total")
 
     print("\nFINAL STANDINGS" if world.finished else "\nSTANDINGS SO FAR")
     for i, c in enumerate(world.standings(), 1):
         print(f"  {i}. {c['name']:<28} {c['points']:>4} pts  {c['titles']} title(s)")
-    print(f"\nReport: {report}")
+    print(f"\nReport: {report}\nWeekly reports: {weekly}")
 
 
 if __name__ == "__main__":
