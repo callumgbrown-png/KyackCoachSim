@@ -239,9 +239,20 @@ class World:
         last = None
         if self.results:
             r = self.results[-1]
+            # Everyone's finals as [place, club, time]; crews and every round only for this club's boats.
             last = {"name": r["name"], "season": r["season"], "week": r["turn"], "conditions": r["conditions"],
-                    "finals": {e: [[x["place"], x["club"], x["crew"], x["time"]] for x in lanes
-                                   if x["reached"] == "final"] for e, lanes in r["events"].items()}}
+                    "finals": {e: [[x["place"], x["club"], x["time"] if x["time"] is not None else x["status"]]
+                                   for x in lanes if x["reached"] == "final"] for e, lanes in r["events"].items()},
+                    "your_boats": [[e, x["place"], x["reached"], x["crew"],
+                                    x["time"] if x["time"] is not None else x["status"]]
+                                   for e, lanes in r["events"].items() for x in lanes if x["club_id"] == cid]}
+        team = None
+        if self.national_teams:
+            t = self.national_teams[-1]
+            team = {"season": t["season"], "events": {e: {squad: [{"club": p["club"], "crew": p["crew"], "time": p["time"]}
+                                                                 for p in places]
+                                                          for squad, places in squads.items()}
+                                                      for e, squads in t["events"].items()}}
         upcoming = [t for t in MEET_TURNS if t >= turn][:3]
         obs = {
             "season": self.season, "of_seasons": self.seasons, "week": turn, "weeks_per_season": TURNS_PER_SEASON,
@@ -267,7 +278,7 @@ class World:
             "league_table": [{"club": c["name"], "total_points": c["points"], "season_points": c["season_points"],
                               "season_titles": c["titles"], "national_team_places_ever": c["national_places"],
                               "reputation": round(c["reputation"])} for c in table],
-            "national_team": self.national_teams[-1] if self.national_teams else None,
+            "national_team": team,
             "last_meet": last,
         }
         return json.loads(json.dumps(obs))

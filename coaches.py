@@ -21,9 +21,9 @@ TIMEOUT = 600
 NOTEBOOK_LIMIT = 1500
 
 MEET_TEXT = "; ".join(
-    f"week {w} ({week_info(1, w)[1]:%d %b}): {n}" + (f", selects the national team in {', '.join(sel)}" if sel else "")
+    f"week {w} ({week_info(1, w)[1]:%d %b}): {n}" + (f", selection in {', '.join(sel)}" if sel else "")
     for w, (n, _, sel) in MEETS.items())
-BOAT_TEXT = "; ".join(f"{b}: {n} paddler(s), {'/'.join(str(int(w * 100)) for w in ws)}"
+BOAT_TEXT = "; ".join(f"{b} ({n}): {'/'.join(str(int(w * 100)) for w in ws)}"
                       for b, (n, ws, _) in BOATS.items())
 PHASE_TEXT = "; ".join(f"{ph}: " + ", ".join(f"{k} x{v}" for k, v in g.items()) for ph, g in PHASE_GAIN.items())
 ZONE_TEXT = ", ".join(f"Z{z} {tr.ZONE_NAMES[z]} {tr.ZONES[z]:.2f}" for z in tr.ZONES)
@@ -43,8 +43,8 @@ SQUADS: 10 men (gender M) and 10 women (gender W). There are NO transfers: you c
 anyone. Between seasons everyone ages a year; paddlers aged 32+ may retire and are replaced by a youth academy junior.
 
 EVENTS: each boat class is raced by men (prefix M_) and women (prefix W_), e.g. M_K1_200.
-Boat classes, with skill weighting sprint/endurance/technique/strength: {BOAT_TEXT}.
-A day's races run in this order: {", ".join(BOATS)}, so paddlers tire as the day goes on.
+Boat classes (crew size): skill weighting sprint/endurance/technique/strength: {BOAT_TEXT}.
+Race order: {", ".join(BOATS)}; paddlers tire through the day.
 You may enter up to {BOATS_PER_CLUB} boats per event and at most {MAX_EVENTS_PER_ATHLETE} events per athlete per meet.
 Each seat costs an entry fee of {ENTRY_FEE}. With more than {LANES} boats there are two heats: the first 3 of each
 heat go to the final, 4th-7th go to a semi-final, and the semi-final fills the remaining final lanes.
@@ -110,15 +110,85 @@ REPLY with ONE JSON object and nothing else. Every key is optional; send only wh
  "upgrades": ["facility_name"],
  "reasoning": "2-3 sentences explaining this week's strategy",
  "notebook": "private notes to your future self, max {NOTEBOOK_LIMIT} characters"}}
-Each event holds a list of boats and each boat is a list of athlete ids. Entries only count in meet weeks.
+Each event is a list of boats; each boat a list of athlete ids. Entries count only in meet weeks.
 Workouts stay in your library. Athletes you leave out of "plans" repeat their last plan INCLUDING its load factor,
 so remember to raise the load again after a taper. Tailor plans to each athlete.
-You have no memory between weeks except the notebook. Use no tools; decide from the information given."""
+Your only memory between weeks is the notebook. Use no tools."""
+
+
+LAST_MEET_WEEKS = 2     # full results of the last meet are repeated for this many weeks
+COHESION_SHOWN = 8      # the most practised current crews
+
+
+def _table(rows):
+    columns = list(rows[0]) if rows else []
+    return {"columns": columns, "rows": [[r.get(k) for k in columns] for r in rows]}
+
+
+def compact(obs):
+    """Shrink the observation for the prompt without hiding anything a coach needs:
+    clubs get short codes, the squad and league become tables, plans are listed once per distinct plan,
+    and the last meet's full results are kept for LAST_MEET_WEEKS weeks after it."""
+    obs = json.loads(json.dumps(obs))
+    club = obs["your_club"]
+    codes = {row["club"]: f"C{i + 1}" for i, row in enumerate(obs["league_table"])}
+    obs["club_codes"] = {code: name for name, code in codes.items()}
+    for row in obs["league_table"]:
+        row["club"] = codes[row["club"]]
+    obs["league_table"] = _table(obs["league_table"])
+    squad_ids = {a["id"] for a in club["athletes"]}
+    crews = sorted(((k, v) for k, v in club["crew_cohesion"].items() if set(k.split("+")) <= squad_ids),
+                   key=lambda kv: -kv[1])
+    club["crew_cohesion"] = dict(crews[:COHESION_SHOWN])
+    rows = []
+    for a in club.pop("athletes"):
+        last = a.pop("last_week") or {}
+        a.update({"week_trimp": last.get("weekly_trimp"), "trimp_by_day": last.get("trimp_by_day"),
+                  "week_minutes": last.get("minutes"), "sessions_missed": last.get("sessions_missed"),
+                  "load_vs_prior_3_weeks": last.get("load_vs_prior_3_weeks"), "monotony": last.get("monotony")})
+        rows.append(a)
+    club["athletes"] = _table(rows)
+    groups = {}
+    for aid, plan in club.pop("current_plans").items():
+        groups.setdefault(json.dumps(plan, sort_keys=True), []).append(aid)
+    club["current_plans"] = [{"plan": json.loads(k), "athletes": ids} for k, ids in groups.items()]
+    last = obs.get("last_meet")
+    if last:
+        if last["season"] != obs["season"] or obs["week"] - last["week"] > LAST_MEET_WEEKS:
+            obs["last_meet"] = {k: last[k] for k in ("name", "season", "week", "conditions")}
+            obs["last_meet"]["note"] = "full results were shown in the weeks after the meet"
+        else:
+            last["finals_top_3"] = {e: [[x[0], codes.get(x[1], x[1]), x[2]] for x in lanes[:3]]
+                                    for e, lanes in last.pop("finals").items()}
+    for w in club["workout_library"].values():
+        w.pop("trimp_men", None)
+        w.pop("trimp_women", None)
+    team = obs.get("national_team")
+    if team:
+        for squads in team["events"].values():
+            for places in squads.values():
+                for p in places:
+                    p["club"] = codes.get(p["club"], p["club"])
+                    if p["club"] != codes.get(club["name"]):
+                        p.pop("crew", None)
+    for w in club["workout_library"].values():
+        w["sets"] = [[s["reps"], s["work_min"], s["rest_min"], s["zone"]] for s in w["sets"]]
+    return obs
+
+
+FORMAT_NOTE = (
+    "HOW THE SITUATION IS WRITTEN: the athlete list and league table are tables (each row holds the values "
+    "for the listed columns). current_plans lists each distinct plan with its athletes. Clubs appear as "
+    "codes (see club_codes). In workout_library each set is [reps, work_min, rest_min, zone]; write your own "
+    f"workouts in the object form shown above. crew_cohesion lists your {COHESION_SHOWN} most practised current "
+    "crews. National team crews are shown only for your club. For "
+    f"{LAST_MEET_WEEKS} weeks after a meet, last_meet gives each final's top 3 and all of your boats.")
 
 
 def build_prompt(obs, notebook):
-    return (f"{RULES}\n\nYOUR NOTEBOOK FROM EARLIER TURNS:\n{notebook or '(empty)'}\n\n"
-            f"CURRENT SITUATION (JSON):\n{json.dumps(obs, separators=(',', ':'))}\n")
+    return (f"{RULES}\n\n{FORMAT_NOTE}\n\n"
+            f"YOUR NOTEBOOK FROM EARLIER TURNS:\n{notebook or '(empty)'}\n\n"
+            f"CURRENT SITUATION (JSON):\n{json.dumps(compact(obs), separators=(',', ':'))}\n")
 
 
 DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "reasoning", "notebook"}
