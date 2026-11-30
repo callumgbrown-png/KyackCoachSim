@@ -185,6 +185,7 @@ class World:
         self.history = []
         self.champions = []
         self.press = {}            # club name -> last week's press statement
+        self.bot_memory = {}       # rule-based clubs' learning memory (bots.decide), never observed
         self.finished = False
 
     def week_index(self):

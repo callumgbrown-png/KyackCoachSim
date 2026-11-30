@@ -129,6 +129,11 @@ def week_report(world, entry, ai_clubs):
                     lines.append(f"  - {_event_name(r['event'])}: {', '.join(r['crew'])} {r['status']}.")
         if s["news"]:
             lines.append("- News: " + " ".join(s["news"][:12]) + (" ..." if len(s["news"]) > 12 else ""))
+    rivals = [(c["name"], text) for cid, c in world.clubs.items() if cid not in ai_clubs
+              for s_, w, text in getattr(world, "bot_memory", {}).get(cid, {}).get("story", [])
+              if (s_, w) == (season, turn)]
+    if rivals:
+        lines += ["", "### Rival clubs (learning machines)"] + [f"- {name}: {text}" for name, text in rivals]
     return "\n".join(lines) + "\n"
 
 

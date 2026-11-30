@@ -1506,7 +1506,7 @@ class CustomDecisionReplayTests(unittest.TestCase):
         record = {"seed": 31, "seasons": 2, "log": []}
         rng = random.Random(5)
         while not world.finished:
-            decisions = {cid: bots.decide(world.observation(cid), cid) for cid in bots.PERSONALITIES}
+            decisions = {cid: run.bot_decide(world, world.observation(cid), cid) for cid in bots.PERSONALITIES}
             ai = {}
             for cid in run.AI_CLUBS:
                 base = bots.decide(world.observation(cid), "balanced")
@@ -1771,6 +1771,60 @@ class DilemmaTests(unittest.TestCase):
                 found = True
             self.assertIn('Press statement: "Bring it on."', text)
         self.assertTrue(found)
+
+
+class LearningBotTests(unittest.TestCase):
+    """Rule-based clubs as simple learning agents (bots.py, 'learning')."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.record = play(12, 2)
+
+    def test_every_rival_learns_and_tells_its_story(self):
+        for cid in bots.PERSONALITIES:
+            m = self.world.bot_memory[cid]
+            tried = m["volume"]["stats"]
+            self.assertGreaterEqual(len(tried), 2, cid)               # it explored more than one volume
+            self.assertGreater(sum(n for n, _ in tried.values()), 10, cid)
+            self.assertTrue(m["taper"]["stats"], cid)
+            self.assertTrue(m["story"], cid)
+
+    def test_rivals_make_mistakes(self):
+        stories = [t for cid in bots.PERSONALITIES for _, _, t in self.world.bot_memory[cid]["story"]]
+        self.assertTrue(any("forgot the easy week" in t for t in stories))
+        self.assertTrue(any("at random" in t or "exploring" in t for t in stories))
+
+    def test_memory_is_never_observed(self):
+        for cid in self.world.clubs:
+            text = json.dumps(self.world.observation(cid))
+            self.assertNotIn("stats", text)
+            self.assertNotIn("forgot the easy week", text)
+
+    def test_replay_rebuilds_the_learning_exactly(self):
+        again = run.replay(json.loads(json.dumps(self.record)))
+        self.assertEqual(self.world.bot_memory, again.bot_memory)
+        self.assertEqual([c["points"] for c in self.world.standings()], [c["points"] for c in again.standings()])
+
+    def test_without_memory_the_rules_are_fixed(self):
+        world = run.new_world(3, 1)
+        obs = world.observation("racer")
+        self.assertEqual(bots.decide(obs, "racer"), bots.decide(obs, "racer"))
+
+    def test_epsilon_greedy_choice(self):
+        bandit = {"arm": "1.0", "stats": {"1.0": [3, 0.5], "1.2": [2, 1.5]}}
+        never = mock.Mock(random=mock.Mock(return_value=0.99))
+        self.assertEqual(bots._choose(bandit, ["1.0", "1.2"], 0.1, never), ("1.2", False))
+        always = mock.Mock(random=mock.Mock(side_effect=[0.0, 0.0]))
+        self.assertEqual(bots._choose(bandit, ["1.0", "1.2"], 0.1, always), ("1.0", True))
+
+    def test_weekly_report_has_rival_lines(self):
+        world = run.new_world(12, 1)
+        record = {"seed": 12, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        texts = []
+        while world.turn < 20:
+            entry = run.play_turn(world, record, True, {})
+            texts.append(reports.week_report(world, entry, run.AI_CLUBS))
+        self.assertTrue(any("Rival clubs (learning machines)" in t for t in texts))
 
 
 if __name__ == "__main__":

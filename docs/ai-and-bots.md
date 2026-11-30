@@ -659,3 +659,27 @@ Each item can be checked in the code or with a short snippet.
 14. **Demo mode never exercises `coaches.py`.** A demo run says nothing about whether the live CLIs, flags or
     parsing work.
 15. **The HTML report is not written atomically**, unlike the JSON record.
+
+## Learning rival clubs (`bots.py`, "learning")
+
+The six rule-based clubs are simple learning agents. `run.bot_decide` passes each one a memory dict
+(`World.bot_memory`, never in any observation) and its own seeded random stream
+(`World.rng("bot", club, season, week)`), so `run.replay` rebuilds the learning exactly. Called
+without memory, `bots.decide` plays the fixed rules (the demo stand-in for the AI seats does this).
+
+- Two epsilon-greedy multi-armed bandits per club: training volume (`VOLUME_ARMS`, multiplying the
+  personality's volume) and meet-week taper depth (`TAPER_ARMS`). `EPSILON` per personality.
+- Rewards come only from the club's own observation: the change in mean squad time-trial speed since
+  the previous trial of the same distance, minus `INJURY_PENALTY` per athlete out; and points gained
+  at each meet (divided by 10).
+- Mistakes, on purpose: random exploration; naive credit (a speed change is credited to the volume
+  used in the last block, although adaptation takes longer); misjudged times (`MISJUDGE_SD`) when
+  learning and picking crews; blunders: a muddled crew entry (`BLUNDER_ENTRY`), a forgotten easy week
+  (`BLUNDER_SKIP_EASY`), a random dilemma answer (`BLUNDER_DILEMMA`).
+- `memory["story"]` keeps the last 40 things each club tried or got wrong; the weekly report lists
+  this week's lines under "Rival clubs (learning machines)".
+
+Checks (demo games, both AI seats on the fixed balanced rules): over 40 seeds the two seats were
+level (18/40, within chance). The fixed-rules seats averaged 2.6th of 8 against learning rivals
+(3.9th against fixed-rule rivals), so the learners are beatable but competitive; blunders cost them
+about 0.8 of a place. Tests: `LearningBotTests` in `test_sim.py`. All numbers are game assumptions.

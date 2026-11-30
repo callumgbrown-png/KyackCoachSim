@@ -75,13 +75,19 @@ def training_snapshot(club, squad, rested):
     return {"athletes": athletes, "library": library}
 
 
+def bot_decide(world, obs, cid):
+    """A rule-based club's decision with its learning memory (kept in the world, never shown to
+    anyone) and its own seeded random stream, so replays are exact."""
+    return bots.decide(obs, cid, world.bot_memory.setdefault(cid, {}), world.rng("bot", cid, world.season, world.turn))
+
+
 def play_turn(world, record, demo, models):
     """Collect every club's decision, apply the turn, and return the log entry.
 
     If an AI seat fails, the other seat's answer is kept in record["pending"], so on resume only the
     failed seat is asked again (no free second try for the seat that answered)."""
     observations = {cid: world.observation(cid) for cid in world.clubs}
-    decisions = {cid: bots.decide(observations[cid], cid) for cid in bots.PERSONALITIES}
+    decisions = {cid: bot_decide(world, observations[cid], cid) for cid in bots.PERSONALITIES}
     errors = {}
     pending = record.setdefault("pending", {})
     if pending and (pending.get("season"), pending.get("turn")) != (world.season, world.turn):
@@ -129,7 +135,7 @@ def replay(record):
     Exact only with the same code version that recorded the match."""
     world = new_world(record["seed"], record["seasons"])
     for entry in record["log"]:
-        decisions = {cid: bots.decide(world.observation(cid), cid) for cid in bots.PERSONALITIES}
+        decisions = {cid: bot_decide(world, world.observation(cid), cid) for cid in bots.PERSONALITIES}
         decisions.update(entry["decisions"])
         world.step(decisions)
     return world

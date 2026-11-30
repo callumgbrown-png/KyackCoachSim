@@ -129,8 +129,20 @@ def speed(a, event):
     return v200 if distance == 200 else v1000 if distance == 1000 else (v200 + v1000) / 2
 
 
-def decide(obs, personality):
+def decide(obs, personality, memory=None, rng=None):
+    """A rule-based club's decision. With memory (a dict kept between weeks) and rng (a seeded
+    random.Random), the club also learns and makes mistakes (see "learning" below); without them it
+    plays the fixed rules."""
     p = PERSONALITIES[personality]
+    learning = memory is not None and rng is not None
+    if learning:
+        if not memory:
+            memory.update(_new_memory(personality))
+        _learn(obs, personality, memory, rng)
+        volume = float(memory["volume"]["arm"])
+        taper = TAPER_ARMS[memory["taper"]["arm"]]
+    else:
+        volume, taper = 1.0, None
     club = obs["your_club"]
     squad = club["athletes"]
     meet = obs["meet_this_week"]
@@ -138,35 +150,45 @@ def decide(obs, personality):
     soon = coming["weeks_away"] if coming else 99
     big = bool(coming) and coming["name"].startswith("National")
 
+    skip_easy = learning and CYCLE[obs["week"] % 4] < 1 and rng.random() < BLUNDER_SKIP_EASY
+    if skip_easy:
+        _say(memory, obs, "forgot the easy week")
     plans = {}
     for a in squad:
         # Juniors get less than seniors.
-        scale = p["volume"] * min(1.0, a["load_tolerance_per_day"] / 130)
+        scale = p["volume"] * volume * min(1.0, a["load_tolerance_per_day"] / 130)
         well = wellness(a)
         if well is not None and well <= p["ease_below"]:
             scale *= 0.75
         if meet:
-            shape = 0.55 if big else 0.75
+            shape = taper if taper is not None else 0.55 if big else 0.75
         elif soon == 1:
             shape = 0.8 if big else 0.9
         else:
             shape = CYCLE[obs["week"] % 4]
+            if learning and shape < 1 and skip_easy:
+                shape = 1.05              # blunder: forgot the easy week
         plans[a["id"]] = {"week": fit_timetable(PHASE_WEEKS[obs["training_phase"]], busy_slots(a["life"])),
                           "load": round(min(1.4, max(0.3, shape * scale)), 2)}
 
     # Meet entries: fill every first boat, then every second boat, with the fastest tested paddlers.
     used, entries = {}, {}
+    judged = {a["id"]: 1 + rng.gauss(0, MISJUDGE_SD) for a in squad} if learning and meet else {}
     if meet:
         for number in range(BOATS_PER_CLUB):
             for event, (size, _) in EVENTS.items():
                 taken = {i for boat in entries.get(event, []) for i in boat}
                 pool = sorted((a for a in squad if a["gender"] == event[0] and not a["unavailable_weeks"]
                                and a["id"] not in taken and used.get(a["id"], 0) < MAX_EVENTS_PER_ATHLETE),
-                              key=lambda a: (speed(a, event) - 0.04 * used.get(a["id"], 0), a["id"]), reverse=True)
+                              key=lambda a: (speed(a, event) * judged.get(a["id"], 1.0) - 0.04 * used.get(a["id"], 0),
+                                             a["id"]), reverse=True)
                 if len(pool) >= size:
                     entries.setdefault(event, []).append([a["id"] for a in pool[:size]])
                     for a in pool[:size]:
                         used[a["id"]] = used.get(a["id"], 0) + 1
+
+    if learning and meet and rng.random() < BLUNDER_ENTRY:
+        _blunder_entries(entries, squad, rng, memory, obs)
 
     tests = {}
     if obs["week"] % TEST_EVERY == 1 and not meet:
@@ -187,5 +209,118 @@ def decide(obs, personality):
         choice = DILEMMA_CHOICES[personality].get(card["card"], card["default"])
         if card["card"] == "camp_offer" and club["money"] - 7000 < p["reserve"]:
             choice = "none"           # a camp costs up to 7,000 for the whole squad
+        if learning and rng.random() < BLUNDER_DILEMMA:
+            options = sorted(card["options"])
+            choice = options[int(rng.random() * len(options))]
         decision["dilemma"] = choice
     return decision
+
+
+# ---------------------------------------------------------------- learning (simple machine learning)
+# With a memory dict (run.play_turn keeps one per rule-based club in World.bot_memory), each rival club
+# is a small learning agent: two epsilon-greedy multi-armed bandits, one for its training volume and one
+# for how deeply it tapers before meets. It learns from its own measurements only: the change in squad
+# time-trial speed since the last trial of the same distance (minus a penalty for athletes out), and the
+# points scored at each meet. Like a naive learner it makes mistakes: it explores at random (epsilon),
+# credits a speed change to whichever volume it used most recently (although adaptation takes weeks),
+# misjudges times a little, and now and then blunders (a wrong crew entry, a skipped easy week, an odd
+# dilemma answer). All of this is a game assumption.
+VOLUME_ARMS = (0.9, 1.0, 1.1, 1.2, 1.3)          # multiplies the personality's volume
+TAPER_ARMS = {"none": 0.95, "light": 0.75, "deep": 0.55}   # meet-week load shape
+EPSILON = {"grinder": 0.10, "racer": 0.15, "academy": 0.25, "cautious": 0.08, "engineer": 0.20, "balanced": 0.15}
+FIRST_TAPER = {"grinder": "none", "racer": "light", "academy": "light", "cautious": "deep", "engineer": "light",
+               "balanced": "light"}
+INJURY_PENALTY = 0.15        # reward points lost per athlete currently out
+MISJUDGE_SD = 0.01           # perceived speed error (fraction)
+BLUNDER_ENTRY = 0.06         # chance per meet of one muddled crew entry
+BLUNDER_SKIP_EASY = 0.08     # chance of forgetting the easy week of the 4-week cycle
+BLUNDER_DILEMMA = 0.15       # chance of answering a dilemma at random
+STORY_KEEP = 40
+
+
+def _new_memory(personality):
+    return {"volume": {"arm": "1.0", "stats": {}}, "taper": {"arm": FIRST_TAPER[personality], "stats": {}},
+            "speed": {}, "points_before": None, "story": []}
+
+
+def _update(bandit, reward):
+    n, mean = bandit["stats"].get(bandit["arm"], [0, 0.0])
+    bandit["stats"][bandit["arm"]] = [n + 1, mean + (reward - mean) / (n + 1)]
+
+
+def _choose(bandit, arms, epsilon, rng):
+    """Epsilon-greedy: usually the arm with the best average reward so far, sometimes a random one.
+    Returns (arm, explored)."""
+    if rng.random() < epsilon:
+        return arms[int(rng.random() * len(arms))], True
+    tried = {a: s[1] for a, s in bandit["stats"].items()}
+    if not tried:
+        return bandit["arm"], False
+    best = max(tried.values())
+    untried = [a for a in arms if a not in tried]
+    if best < 0 and untried:                         # everything tried so far looks bad: try something new
+        return untried[int(rng.random() * len(untried))], False
+    return sorted(a for a, v in tried.items() if v == best)[0], False
+
+
+def _say(memory, obs, text):
+    memory["story"] = (memory["story"] + [[obs["season"], obs["week"], text]])[-STORY_KEEP:]
+
+
+def _learn(obs, personality, memory, rng):
+    squad = obs["your_club"]["athletes"]
+    eps = EPSILON[personality]
+    vol = memory["volume"]
+    for kind in ("tt200", "tt1000"):
+        weeks = [a["latest"][kind][1] for a in squad if kind in a["latest"]]
+        if not weeks:
+            continue
+        wk = max(weeks)
+        dist = 200 if kind == "tt200" else 1000
+        speeds = [dist / a["latest"][kind][0] for a in squad if kind in a["latest"] and a["latest"][kind][1] == wk]
+        raw = round(sum(speeds) / len(speeds), 6)
+        seen = memory["speed"].get(kind)
+        if seen and seen[0] == wk and seen[1] == raw:       # no new trial of this distance yet
+            continue
+        perceived = raw * (1 + rng.gauss(0, MISJUDGE_SD))
+        if seen:
+            out = sum(1 for a in squad if a["unavailable_weeks"])
+            reward = 100 * (perceived / seen[2] - 1) - INJURY_PENALTY * out
+            _update(vol, reward)
+            arm, explored = _choose(vol, [str(v) for v in VOLUME_ARMS], eps, rng)
+            _say(memory, obs, f"{dist} m trial {100 * (perceived / seen[2] - 1):+.1f}% with volume x{vol['arm']}"
+                              f" ({out} out): " + (f"trying x{arm} at random" if explored and arm != vol["arm"]
+                                                   else f"switching to x{arm}" if arm != vol["arm"]
+                                                   else f"sticking with x{arm}"))
+            vol["arm"] = arm
+        memory["speed"][kind] = [wk, raw, perceived]
+    last, me = obs.get("last_meet"), obs["your_club"]["name"]
+    points = next(x["total_points"] for x in obs["league_table"] if x["club"] == me)
+    if memory["points_before"] is not None and last and last["season"] == obs["season"] and \
+            last["week"] == obs["week"] - 1:
+        tap = memory["taper"]
+        gained = points - memory["points_before"]
+        _update(tap, gained / 10)
+        arm, explored = _choose(tap, list(TAPER_ARMS), eps, rng)
+        _say(memory, obs, f"{gained} points after a {tap['arm']} taper: next taper {arm}"
+                          + (" (exploring)" if explored and arm != tap["arm"] else ""))
+        tap["arm"] = arm
+        memory["points_before"] = None
+    if obs["meet_this_week"]:
+        memory["points_before"] = points
+
+
+def _blunder_entries(entries, squad, rng, memory, obs):
+    """Swap one paddler in one boat for a random teammate of the same sex (who may be out, or already
+    in the other boat, so the boat can be rejected)."""
+    events = sorted(e for e, boats in entries.items() if boats)
+    if not events:
+        return
+    event = events[int(rng.random() * len(events))]
+    boat = entries[event][0]
+    pool = [a for a in squad if a["gender"] == event[0]]
+    seat = int(rng.random() * len(boat))
+    new = pool[int(rng.random() * len(pool))]["id"]
+    if new != boat[seat]:
+        boat[seat] = new
+        _say(memory, obs, f"entry mix-up in {event}")
