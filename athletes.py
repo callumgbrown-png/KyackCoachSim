@@ -37,7 +37,12 @@ Hidden traits
 - lever (~1): limb-length leverage; multiplies both gym lifts, so gym kilograms are not a direct
   read of on-water peak power (fmax).
 - k: responsiveness per capacity {cp, wprime, fmax, eff} (responders and non-responders, plan
-  Phase 2). Multiplies every training adaptation of that capacity. Used by the Phase 2 engine.
+  Phase 2). Drawn by adaptation.new_traits (adaptation.py owns the responder traits; spread fitted
+  to HERITAGE, see docs/adaptation.md). Scales the rate and effective dose of training adaptation.
+- adapt_traits: [tau_detrain, ceiling, floor], three dicts per capacity from adaptation.new_traits:
+  detraining time constant (weeks), adult ceiling (hidden potential, always >= the starting
+  capacity) and untrained floor. Stored as a list (JSON-safe) and decoded by
+  adaptation.traits_from_athlete(a), which takes k from a["k"].
 - recovery (~1): personal fatigue-decay speed; the engine multiplies the ATL time constant by
   1/recovery (plan Phase 2/REALISM_PROMPT area 2: individual fitness-fatigue time constants).
 """
@@ -46,6 +51,7 @@ import math
 import os
 from dataclasses import fields
 
+import adaptation as ad
 import physiology as ph
 
 NORMS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "athlete_norms.json")
@@ -161,12 +167,12 @@ TRUST = (55.0, 12.0, 15.0, 90.0)          # mean, sd, min, max
 RETICENCE = (2.0, 3.0)                    # Beta(a, b): mean 0.4
 RPE_BIAS_SD = 0.5                         # RPE points
 PRESS_RATIO_SD, LEVER_SD = 0.06, 0.05
-K_SD = 0.35                               # lognormal SD of responsiveness per capacity
+# Responsiveness k, detraining tau and ceilings are drawn by adaptation.new_traits (owned there).
 RECOVERY_SD = 0.10
 
 HIDDEN_KEYS = ("rest_hr", "max_hr", "hr_offset", "hr_offset_thr", "phv_age", "cp", "wprime", "fmax",
                "eff", "mass_kg", "trust", "reticence", "rpe_bias", "press_ratio", "lever", "k",
-               "recovery")
+               "recovery", "adapt_traits")
 
 
 def _clip(v, lo, hi):
@@ -256,7 +262,8 @@ def generate_physiology(rng, sex, age, potential):
     rpe_bias = rng.gauss(0.0, RPE_BIAS_SD)
     press_ratio = rng.gauss(1.0, PRESS_RATIO_SD)
     lever = rng.gauss(1.0, LEVER_SD)
-    k = {name: math.exp(rng.gauss(0.0, K_SD)) for name in ("cp", "wprime", "fmax", "eff")}
+    start = ph.Capacities(caps["cp"], caps["wprime"], caps["fmax"], eff, mass)
+    traits = ad.new_traits(rng, start, age, sex, potential)
     recovery = _clip(rng.gauss(1.0, RECOVERY_SD), 0.7, 1.3)
     return {
         "height_cm": round(height, 1), "sitting_height_cm": round(height * sit_ratio, 1),
@@ -264,7 +271,8 @@ def generate_physiology(rng, sex, age, potential):
         "hr_offset": hr_offset, "hr_offset_thr": hr_offset_thr, "phv_age": phv_age,
         "cp": caps["cp"], "wprime": caps["wprime"], "fmax": caps["fmax"], "eff": eff,
         "trust": trust, "reticence": reticence, "rpe_bias": rpe_bias,
-        "press_ratio": press_ratio, "lever": lever, "k": k, "recovery": recovery,
+        "press_ratio": press_ratio, "lever": lever, "k": dict(traits.k), "recovery": recovery,
+        "adapt_traits": [dict(traits.tau), dict(traits.ceiling), dict(traits.floor)],
     }
 
 
