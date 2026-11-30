@@ -25,15 +25,19 @@ Three programs run side by side:
 
 The coaches never see this page.
 
-## Voice-over (free, offline)
+## Voice-over (free)
 
 - `commentary.py` writes the lines from each week's events, with no AI calls. Each week has an intro
   and what's next, both AI clubs' places, their press statements (or the first sentence of their
   reasoning) and dilemma choices, their injuries, and one rival club's blunder. Each final gets an
   intro and a result line.
-- `narrator.py` speaks them with the voices built into Windows (System.Speech): free, offline, no
-  downloads. `python narrator.py --list` shows the voices. Choose one with
-  `python live.py --voice "Microsoft Sean"`, or use `--voice off` for no commentary.
+- `narrator.py` speaks them. The default is a natural British neural voice, `edge:en-GB-RyanNeural`,
+  using Microsoft's Edge Read Aloud voices through the `edge-tts` package (`pip install edge-tts`).
+  It's free, needs internet, and uses an unofficial endpoint that Microsoft could change or block.
+  If it fails, the narrator switches to the robotic but offline voices built into Windows.
+  `python narrator.py --list` shows all voices. Choose one with
+  `python live.py --voice edge:en-IE-ConnorNeural` (Irish) or `--voice "Microsoft David Desktop"`
+  (offline), or use `--voice off` for no commentary.
 - `live.py` writes the clips to `runs/live/audio` and lists them in `runs/live/voice.json`. Old week
   clips are deleted, and race clips are kept until the next meet.
 - The page plays each week's lines once, in order, and says each final's lines when its 3D replay

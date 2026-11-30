@@ -113,38 +113,39 @@ def stream_state(world, record, path):
 
 
 def make_voice(world, entry, voice, previous):
-    """Commentary for the week just played, spoken to WAV files in runs/live/audio (free Windows
-    voices; captions only if speech is not available), listed in runs/live/voice.json for the page.
-    Race clips stay until the next meet; week clips older than the last 3 weeks are deleted."""
+    """Commentary for the week just played, spoken to clips in runs/live/audio (narrator.py: natural
+    Edge neural voice, else a Windows voice, else captions only) and listed in runs/live/voice.json
+    for the page. Race clips stay until the next meet; week clips older than the last 3 weeks are
+    deleted."""
     audio = LIVE / "audio"
     audio.mkdir(parents=True, exist_ok=True)
     key = f"{entry['season']}-{entry['turn']}"
-    items = []
-    week = [{"text": t, "file": f"w{entry['season']}_{entry['turn']}_{i}.wav"}
+    week = [{"text": t, "stem": f"w{entry['season']}_{entry['turn']}_{i}"}
             for i, t in enumerate(commentary.week_lines(world, entry, run.AI_CLUBS))]
-    items += week
+    items = list(week)
     race = previous.get("race") or {"key": None, "events": {}}
     result = world.results[-1] if world.results else None
     if result and (result["season"], result["turn"]) == (entry["season"], entry["turn"]):
         names = {run.AI_CLUBS[cid]: commentary.COACH[cid] for cid in run.AI_CLUBS}
         race = {"key": key, "events": {}}
         for event, parts in commentary.race_lines(result, names).items():
-            race["events"][event] = {p: {"text": t, "file": f"r{entry['season']}_{entry['turn']}_{event}_{p}.wav"}
+            race["events"][event] = {p: {"text": t, "stem": f"r{entry['season']}_{entry['turn']}_{event}_{p}"}
                                      for p, t in parts.items()}
             items += list(race["events"][event].values())
-    spoken = voice is not None and narrator.synthesize(
-        [{"text": i["text"], "file": str(audio / i["file"])} for i in items], voice)
-    weeks = (previous.get("recent_weeks") or []) + [key]
-    weeks = weeks[-3:]
-    keep = {i["file"] for i in items} | {p["file"] for e in race["events"].values() for p in e.values()}
-    keep |= {f.name for f in audio.glob("w*.wav") if any(f.name.startswith(f"w{k.replace('-', '_')}_") for k in weeks)}
-    for f in audio.glob("*.wav"):
-        if f.name not in keep and f.name != "test.wav":
+    files = narrator.synthesize([{"text": i["text"], "stem": str(audio / i["stem"])} for i in items], voice) \
+        if voice and voice != "off" else None
+    for item, f in zip(items, files or []):
+        item["file"] = Path(f).name
+    weeks = ((previous.get("recent_weeks") or []) + [key])[-3:]
+    keep = {i.get("file") for i in items} | {p.get("file") for e in race["events"].values() for p in e.values()}
+    keep |= {f.name for f in audio.iterdir() if any(f.name.startswith(f"w{k.replace('-', '_')}_") for k in weeks)}
+    for f in audio.iterdir():
+        if f.suffix in (".wav", ".mp3") and f.name not in keep and not f.name.startswith("test"):
             try:
                 f.unlink()
             except OSError:
                 pass
-    state = {"week": {"key": key, "clips": week}, "race": race, "audio": bool(spoken), "recent_weeks": weeks}
+    state = {"week": {"key": key, "clips": week}, "race": race, "audio": bool(files), "recent_weeks": weeks}
     write_json(LIVE / "voice.json", state)
     return state
 
@@ -221,8 +222,8 @@ def main():
     ap.add_argument("--week-seconds", type=float, default=180, help="minimum seconds per week (default 180)")
     ap.add_argument("--matches", type=int, help="stop after this many matches (default: never)")
     ap.add_argument("--voice", default=narrator.DEFAULT_VOICE,
-                    help=f"Windows voice for the commentary (default {narrator.DEFAULT_VOICE!r}; "
-                         "'python narrator.py --list' shows them; 'off' for no commentary)")
+                    help=f"commentary voice (default {narrator.DEFAULT_VOICE!r}, a natural neural voice; "
+                         "'python narrator.py --list' shows them; a Windows voice name works offline; 'off' for none)")
     ap.add_argument("--claude-model")
     ap.add_argument("--codex-model")
     args = ap.parse_args()

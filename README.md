@@ -61,7 +61,7 @@ live coaches have not been tried with the weekly format. Each match saves to `ru
 
 Live stream: `python live.py` plays 24/7 (it waits out usage limits instead of stopping) and
 `python dashboard.py` serves a 1920x1080 stream page with a 3D blocky lake that replays each final,
-with free spoken commentary (Windows voices) and captions.
+with free spoken commentary (a natural neural voice via edge-tts, or Windows voices offline) and captions.
 See [docs/streaming.md](docs/streaming.md) for OBS and YouTube.
 
 ## Where the numbers come from

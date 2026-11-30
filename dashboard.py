@@ -3,7 +3,7 @@
   python dashboard.py [--port 8765]
 
 Serves only: the page (dashboard.html), runs/live/state.json, status.json and voice.json, and the
-commentary clips runs/live/audio/<w|r>*.wav, all written by live.py. Nothing else in the folder is reachable (match records hold the coaches' notebooks).
+commentary clips runs/live/audio/<w|r>*.(wav|mp3), all written by live.py. Nothing else in the folder is reachable (match records hold the coaches' notebooks).
 Point an OBS "Browser" source at the address, 1920 x 1080.
 """
 import argparse
@@ -16,7 +16,7 @@ FILES = {"/": (HERE / "dashboard.html", "text/html; charset=utf-8"),
          "/state.json": (HERE / "runs" / "live" / "state.json", "application/json"),
          "/status.json": (HERE / "runs" / "live" / "status.json", "application/json"),
          "/voice.json": (HERE / "runs" / "live" / "voice.json", "application/json")}
-AUDIO = re.compile(r"^/audio/([wr][A-Za-z0-9_]{1,80}\.wav)$")     # commentary clips written by live.py
+AUDIO = re.compile(r"^/audio/([wr][A-Za-z0-9_]{1,80}\.(wav|mp3))$")     # commentary clips written by live.py
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -25,7 +25,8 @@ class Handler(BaseHTTPRequestHandler):
         path, ctype = FILES.get(url, (None, None))
         clip = AUDIO.match(url)
         if clip:
-            path, ctype = HERE / "runs" / "live" / "audio" / clip.group(1), "audio/wav"
+            path = HERE / "runs" / "live" / "audio" / clip.group(1)
+            ctype = "audio/mpeg" if clip.group(2) == "mp3" else "audio/wav"
         if path is None or not path.exists():
             self.send_error(404)
             return
