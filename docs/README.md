@@ -13,6 +13,8 @@ Start here, then read the page for the file you are working on. One turn is one 
 | [research.md](research.md) | Published kayak research and open data. Partly applied (see the README table). |
 | [review-findings.md](review-findings.md) | Problems found by a code review, and which are fixed |
 | [realism-plan.md](realism-plan.md) | The phased plan, calibration targets and definition of "done" |
+| [constants.md](constants.md) | Register of every numeric constant with its label (published, official, lab data, fitted, assumption) |
+| [still-unrealistic.md](still-unrealistic.md) | What is still unrealistic, and what data would fix each item |
 
 ## What the program is
 
