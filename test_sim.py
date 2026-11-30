@@ -1881,17 +1881,17 @@ class JointPlaceTests(unittest.TestCase):
 
 class ModelPinningTests(unittest.TestCase):
     def test_defaults_are_exact_models(self):
-        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
 
     def test_change_on_resume_is_logged(self):
         record = {"models": {"claude": None, "codex": None}}
-        lines = run.set_models(record, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}, 1, 2)
-        self.assertEqual(record["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        lines = run.set_models(record, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"}, 1, 2)
+        self.assertEqual(record["models"], {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
         self.assertEqual([c["club"] for c in record["model_changes"]], ["claude", "codex"])
         self.assertEqual(record["model_changes"][1], {"season": 1, "week": 2, "club": "codex",
-                                                      "from": None, "to": "gpt-6-astra"})
+                                                      "from": None, "to": "gpt-6-luna"})
         self.assertEqual(len(lines), 2)
-        self.assertEqual(run.set_models(record, {"claude": None, "codex": "gpt-6-astra"}, 1, 3), [])
+        self.assertEqual(run.set_models(record, {"claude": None, "codex": "gpt-6-luna"}, 1, 3), [])
         self.assertEqual(len(record["model_changes"]), 2)
 
     def test_each_live_week_records_its_models(self):
@@ -1900,9 +1900,9 @@ class ModelPinningTests(unittest.TestCase):
         original = coaches.ai_decide
         coaches.ai_decide = lambda cid, obs, note, model: ({"reasoning": f"{cid} on {model}"}, None)
         try:
-            entry = run.play_turn(world, record, False, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+            entry = run.play_turn(world, record, False, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
         finally:
             coaches.ai_decide = original
-        self.assertEqual(entry["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        self.assertEqual(entry["models"], {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
         import reports
-        self.assertIn("Kingfisher Paddlers = gpt-6-astra", reports.week_report(world, entry, run.AI_CLUBS))
+        self.assertIn("Kingfisher Paddlers = gpt-6-luna", reports.week_report(world, entry, run.AI_CLUBS))

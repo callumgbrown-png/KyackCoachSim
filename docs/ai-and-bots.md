@@ -261,7 +261,7 @@ code. They are not checked against any CLI version, and no test runs either CLI.
 | `--strict-mcp-config` | only MCP servers given by `--mcp-config`; none are given |
 | `--no-session-persistence` | do not save the conversation |
 | `--output-format text` | stdout is just the reply text |
-| `--model <m>` | only if `--claude-model` was given |
+| `--model <m>` | the match's Claude model (default `claude-haiku-5-5`) |
 
 There is no audit of the Claude reply.
 
@@ -284,7 +284,7 @@ There is no audit of the Claude reply.
 | `--json` | JSON-lines event log on stdout (used only for the audit) |
 | `-C <tempdir>`, `-o <file>` | working directory; the final message is written to this file, which is the reply |
 | `--disable <feature>` | `shell_tool`, `unified_exec`, `apps`, `plugins`, `remote_plugin`, `multi_agent`, `hooks`, `memories`, `goals`, `image_generation`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`, `in_app_browser`, `computer_use`, `view_image`, `sleep_tool`, `tool_suggest`, `skill_search`, `skill_mcp_dependency_install`, `workspace_dependencies` |
-| `-m <m>` | only if `--codex-model` was given |
+| `-m <m>` | the match's Codex model (default `gpt-6-luna`) |
 | `-` | read the prompt from stdin |
 
 After a successful exit, `audit_codex(stdout)` runs, then the reply file is read. A missing file raises
@@ -502,8 +502,8 @@ Per club per season the bots have about 2-4 injuries and 7-9 illnesses. Winning 
 | `--demo` | off | no AI calls; both AI seats play the `balanced` bot |
 | `--resume PATH` | none | load a saved record and continue |
 | `--turns N` | none | stop after N weeks **played in this invocation** |
-| `--claude-model M` | none | passed as `--model M` |
-| `--codex-model M` | none | passed as `-m M` |
+| `--claude-model M` | `claude-haiku-5-5` | passed as `--model M`; the small default is cheap enough for 24/7 play |
+| `--codex-model M` | `gpt-6-luna` | passed as `-m M`; the small default is cheap enough for 24/7 play |
 
 On `--resume` only `--turns` has an effect; `seasons`, `seed`, `demo` and the models come from the saved
 record. stdout is reconfigured to UTF-8 with replacement.

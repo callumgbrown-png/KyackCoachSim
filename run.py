@@ -26,7 +26,8 @@ AI_CLUBS = {"claude": "Otterburn Kayak Club", "codex": "Kingfisher Paddlers"}
 
 # Each match records the exact model for each AI, so a tool's default changing mid-season cannot
 # silently swap the model. Change these to change the models used for new matches.
-DEFAULT_MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}
+# Small, cheap, fast models: cheap enough for 24/7 play; change with --claude-model/--codex-model.
+DEFAULT_MODELS = {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"}
 
 
 def set_models(record, requested, season, turn):

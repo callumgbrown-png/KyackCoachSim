@@ -95,6 +95,8 @@ python live.py --demo --week-seconds 5
 
 ## Things to know before running 24/7
 
+- **Models:** new matches use small, cheap models by default (`claude-haiku-5-5` and `gpt-6-luna`).
+  Change them with `--claude-model` and `--codex-model`.
 - **Allowances:** every week costs one Claude call and one Codex call on your own plans. 24/7 play
   will reach usage limits, and the page then shows "waiting until hh:mm". With `--week-seconds 600`
   (one week every 10 minutes, about 144 weeks a day) the limits are reached later.
