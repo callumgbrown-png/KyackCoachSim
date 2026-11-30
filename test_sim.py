@@ -548,6 +548,26 @@ class CoachTests(unittest.TestCase):
             run.play_turn(world, record, True, {})
         self.assertLess(longest[0], 20_000, f"prompt of {longest[0]} characters in week {longest[1]}")
 
+    def test_prompt_stays_short_on_other_seeds(self):
+        for seed in (1, 5, 7):
+            world = run.new_world(seed, 1)
+            record = {"seed": seed, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+            longest = 0
+            while not world.finished:
+                for cid in run.AI_CLUBS:
+                    longest = max(longest, len(coaches.build_prompt(world.observation(cid),
+                                                                    "n" * coaches.NOTEBOOK_LIMIT)))
+                run.play_turn(world, record, True, {})
+            self.assertLess(longest, 20_000, f"seed {seed}: {longest} characters")
+
+    def test_calendar_stays_aligned_over_many_seasons(self):
+        for season in range(1, 12):
+            monday = engine.week_info(season, 1)[0]
+            self.assertEqual((monday.month, monday.weekday()), (10, 0))
+            self.assertLessEqual(monday.day, 7)
+            self.assertEqual(engine.week_info(season, 27)[2], "spring")
+            self.assertEqual(engine.week_info(season, 31)[2], "summer")
+
     def test_codex_tool_use_is_rejected(self):
         coaches.audit_codex('{"type":"item.completed","item":{"type":"agent_message"}}\nnoise')
         with self.assertRaises(RuntimeError):

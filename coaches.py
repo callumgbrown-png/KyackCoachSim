@@ -18,7 +18,7 @@ from engine import (BOATS, BOATS_PER_CLUB, CONDITIONS, ENTRY_FEE, FACILITIES, FO
                     TURNS_PER_SEASON, week_info)
 
 TIMEOUT = 600
-NOTEBOOK_LIMIT = 1500
+NOTEBOOK_LIMIT = 1200
 
 MEET_TEXT = "; ".join(
     f"week {w} ({week_info(1, w)[1]:%d %b}): {n}" + (f", selection in {', '.join(sel)}" if sel else "")
@@ -61,7 +61,7 @@ take the senior places, and the first {NATIONAL_PLACES} all-junior boats (every 
 within {int(STANDARD["junior"] * 100)}% take the junior places. Both places can be yours. A senior place gives your
 club {NATIONAL_POINTS["senior"]} points and {NATIONAL_GRANT["senior"]}; a junior place {NATIONAL_POINTS["junior"]} points and
 {NATIONAL_GRANT["junior"]}. Selection events give no other points or prizes; the other events at those meets score
-normally. Selected paddlers gain morale and train slightly better for the rest of the season.
+normally. Selected paddlers gain morale and train slightly better until next season's first selection meet.
 OTHER EVENTS: points for final places 1-{len(POINTS)}: {POINTS}. Prize money: {PRIZES}. The National Championships
 pay DOUBLE. The season's top scorer wins a cash and reputation bonus.
 

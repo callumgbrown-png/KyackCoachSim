@@ -2,7 +2,7 @@
 import json
 import math
 
-from engine import CALENDAR, JUNIOR_MAX_AGE, NATIONAL_PLACES, SEASON_START, SKILLS, STANDARD
+from engine import CALENDAR, JUNIOR_MAX_AGE, NATIONAL_PLACES, SKILLS, STANDARD, week_info
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -48,12 +48,12 @@ const eventName=ev=>{const [g,c,d]=ev.split('_');return `${g==='M'?"Men's":"Wome
 const clock=s=>typeof s!=='number'?'-':s<60?s.toFixed(2):`${Math.floor(s/60)}:${(s%60).toFixed(2).padStart(5,'0')}`;
 // Training snapshots are stored as rows to keep the file small; unpack them into objects once.
 D.log.forEach(e=>{for(const id in e.training||{}){const s=e.training[id];s.athletes=s.rows.map(r=>Object.fromEntries(D.ath_cols.map((k,j)=>[k,r[j]])));s.library=(D.libraries[id]||[])[s.lib]||{}}});
-// Dates: each season starts 364 days after the last, so weekdays never move.
+// Dates: each season starts on its own first Monday of October (sent by Python as season_starts).
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTH=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],WEEKDAY=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const START=(([y,m,d])=>Date.UTC(y,m-1,d))(D.season_start.split('-').map(Number));
-const monday=(season,week)=>new Date(START+((season-1)*364+(week-1)*7)*864e5);
+const STARTS=D.season_starts.map(t=>(([y,m,d])=>Date.UTC(y,m-1,d))(t.split('-').map(Number)));
+const monday=(season,week)=>new Date(STARTS[Math.min(season,STARTS.length)-1]+(week-1)*7*864e5);
 const dm=t=>`${String(t.getUTCDate()).padStart(2,'0')} ${MON[t.getUTCMonth()]}`;
 const cal=turn=>D.calendar[turn]||[`week ${turn}`,'',null,null];
 const weekLabel=(season,turn)=>`week ${turn} (${dm(monday(season,turn))})`;
@@ -115,7 +115,7 @@ snap.athletes.forEach(a=>row(t,[...who(a),...(a.week||[]).map(d=>String(d).split
 box.append(el('div','The plan actually trained. The load factor scales every session in the week.','dim'));
 t=table(box,'Load and form after this week',['Athlete','Squad',...DAYS.map(d=>`TRIMP ${d}`),'Week TRIMP','Minutes','Sessions missed','Load ratio','Monotony','CTL','ATL','TSB','Fatigue']);
 snap.athletes.forEach(a=>row(t,[...who(a),...(a.trimp_by_day||[]).map(v=>fix(v,0)),fix(a.weekly_trimp,0),fix(a.minutes,0),a.missed||'-',fix(a.ratio,2),fix(a.monotony,1),fix(a.ctl,1),fix(a.atl,1),fix(a.tsb,1),fix(a.fatigue,0)]));
-box.append(el('div',"TRIMP and minutes are training only; CTL, ATL and fatigue also include any racing. Sessions missed counts planned sessions not done (illness, injury or a race day). Load ratio is this week's TRIMP against the average of the 3 weeks before it; monotony is the daily mean over its spread.",'dim'));
+box.append(el('div',"TRIMP and minutes are training only; CTL, ATL and fatigue also include any racing. Sessions missed counts planned sessions not done (illness or injury). Load ratio is this week's TRIMP against the average of the 3 weeks before it; monotony is the daily mean over its spread.",'dim'));
 const lib=el('details');lib.append(el('summary','Workout library'));box.append(lib);t=table(lib,'Workouts',['Workout','Structure','Minutes','TRIMP men','TRIMP women']);
 Object.entries(snap.library).forEach(([name,w])=>{row(t,[name,describe(w),w.minutes,w.trimp_men,w.trimp_women]);t.lastChild.children[1].className='wrap'})}}
 // ---- weekly load charts
@@ -234,7 +234,8 @@ def write_report(world, record, ai_clubs, path):
                                 for ev, lanes in r["events"].items()}} for r in world.results]
     data = {
         "seed": record["seed"], "demo": record["demo"], "finished": world.finished, "ai": ai_clubs,
-        "calendar": CALENDAR, "season_start": SEASON_START.isoformat(),
+        "calendar": CALENDAR,
+        "season_starts": [week_info(s, 1)[0].isoformat() for s in range(1, world.seasons + 1)],
         "rules": {"places": NATIONAL_PLACES, "junior_max_age": JUNIOR_MAX_AGE, "standard": STANDARD},
         "names": {cid: c["name"] for cid, c in world.clubs.items()},
         "standings": [{k: c[k] for k in keys} for c in world.standings()],

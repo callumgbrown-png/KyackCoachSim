@@ -12,7 +12,7 @@ from datetime import date, timedelta
 import training as tr
 
 TURNS_PER_SEASON = 52
-SEASON_START = date(2026, 10, 5)          # a Monday; each later season starts 364 days later
+SEASON_START = date(2026, 10, 5)          # first Monday of October; later seasons start on their own first Monday
 
 # week: (meet name, meet type, boat classes whose results choose the national team)
 MEETS = {
@@ -35,10 +35,13 @@ RACE_WEEKDAY = 5                            # meets are on Saturday
 
 def week_info(season, week):
     """(Monday date, race-day date, training phase) for a week of a season."""
-    monday = SEASON_START + timedelta(days=364 * (season - 1) + 7 * (week - 1))
-    m = monday.month
-    phase = "winter" if m in (10, 11, 12, 1, 2) else "spring" if m in (3, 4) else (
-        "off-season" if week > max(MEET_TURNS) else "summer")
+    first = date(SEASON_START.year + season - 1, 10, 1)
+    start = first + timedelta(days=(7 - first.weekday()) % 7)      # first Monday of October
+    monday = start + timedelta(days=7 * (week - 1))
+    # By week number, so every season has the same shape: about October-February winter,
+    # March-April spring, May until the championships summer, then off-season.
+    phase = ("winter" if week <= 21 else "spring" if week <= 30 else
+             "summer" if week <= max(MEET_TURNS) else "off-season")
     return monday, monday + timedelta(days=RACE_WEEKDAY), phase
 
 
@@ -303,9 +306,10 @@ class World:
             for a in c["athletes"]:
                 if a["out"]:
                     a["injured"] = max(0, a["injured"] - 1)
-            del c["news"][MAX_NEWS:]
         self._snapshot()
         self._advance()
+        for c in self.clubs.values():
+            del c["news"][MAX_NEWS:]          # after the season end, which can add news too
 
     @staticmethod
     def _sanitise(d):
