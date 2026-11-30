@@ -26,6 +26,8 @@ MAX_SESSION_MIN = 180
 MAX_SETS = 8
 MAX_WORKOUTS = 16
 SESSIONS_PER_DAY = 2
+ALL_DONE = ((True,) * SESSIONS_PER_DAY,) * 7    # every session happened
+NONE_DONE = ((False,) * SESSIONS_PER_DAY,) * 7  # nothing happened (injured or ill)
 LOAD_RANGE = (0.3, 1.4)
 CTL_DAYS, ATL_DAYS = 42, 7
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -171,11 +173,12 @@ def clean_plan(plan, library):
     return {"week": week, "load": round(_number(load, *LOAD_RANGE, 1.0), 2)}, problems
 
 
-def simulate_week(plan, library, gender, ctl, atl, history, done, atl_days=ATL_DAYS):
-    """Run 7 days. done[d][i] says whether session i on day d actually happened.
+def simulate_week(plan, library, gender, ctl, atl, history, done=None, atl_days=ATL_DAYS):
+    """Run 7 days. done[d][i] says whether session i on day d actually happened (None: all done).
 
     Returns the numbers a coach's training log would show, plus the stimulus for adaptation.
     """
+    done = ALL_DONE if done is None else done
     k_ctl, k_atl = 1 - math.exp(-1 / CTL_DAYS), 1 - math.exp(-1 / atl_days)
     stim = {k: 0.0 for k in DOSE}
     days, sessions = [], []
