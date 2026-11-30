@@ -60,7 +60,8 @@ race results, league position, money). A full match has not been run yet, and th
 live coaches have not been tried with the weekly format. Each match saves to `runs/` and writes an HTML report there.
 
 Live stream: `python live.py` plays 24/7 (it waits out usage limits instead of stopping) and
-`python dashboard.py` serves a 1920x1080 stream page with a 3D blocky lake that replays each final.
+`python dashboard.py` serves a 1920x1080 stream page with a 3D blocky lake that replays each final,
+with free spoken commentary (Windows voices) and captions.
 See [docs/streaming.md](docs/streaming.md) for OBS and YouTube.
 
 ## Where the numbers come from

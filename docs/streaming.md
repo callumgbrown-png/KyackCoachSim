@@ -25,6 +25,24 @@ Three programs run side by side:
 
 The coaches never see this page.
 
+## Voice-over (free, offline)
+
+- `commentary.py` writes the lines from each week's events, with no AI calls. Each week has an intro
+  and what's next, both AI clubs' places, their press statements (or the first sentence of their
+  reasoning) and dilemma choices, their injuries, and one rival club's blunder. Each final gets an
+  intro and a result line.
+- `narrator.py` speaks them with the voices built into Windows (System.Speech): free, offline, no
+  downloads. `python narrator.py --list` shows the voices. Choose one with
+  `python live.py --voice "Microsoft Sean"`, or use `--voice off` for no commentary.
+- `live.py` writes the clips to `runs/live/audio` and lists them in `runs/live/voice.json`. Old week
+  clips are deleted, and race clips are kept until the next meet.
+- The page plays each week's lines once, in order, and says each final's lines when its 3D replay
+  starts and finishes (the first replay only). Every line is also shown as a caption over the lake.
+  Without speech (not Windows) it shows captions only.
+- In OBS, tick "Control audio via OBS" on the Browser source so the commentary goes into the stream.
+  In a normal browser, click "Click to turn the commentary on" once, because browsers block sound
+  until you click.
+
 ## Start it
 
 Open two terminals in the project folder.
@@ -49,7 +67,8 @@ python live.py --demo --week-seconds 5
 1. Install OBS Studio from obsproject.com.
 2. In OBS, go to Settings, then Video, and set Base and Output resolution to 1920x1080 at 30 FPS.
 3. Under Sources, click +, then Browser. Set the URL to `http://127.0.0.1:8765`, the width to 1920
-   and the height to 1080. Tick "Refresh browser when scene becomes active".
+   and the height to 1080. Tick "Control audio via OBS" (for the commentary) and "Refresh browser when
+   scene becomes active".
 4. In YouTube Studio, click Create, then Go live, then Stream. Copy the stream key.
 5. In OBS, go to Settings, then Stream: choose the YouTube service and either connect your account or
    paste the key there.

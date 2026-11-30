@@ -39,6 +39,12 @@
   #racebar { position: absolute; left: 16px; top: 14px; background: rgba(11,18,32,.78); border-radius: 10px; padding: 10px 16px; }
   #racebar .ev { font-size: 26px; font-weight: 800; }
   #racebar .sub { font-size: 17px; color: var(--dim); }
+  #caption { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 78%;
+             background: rgba(11,18,32,.86); border-radius: 10px; padding: 10px 18px; font-size: 24px; line-height: 1.3;
+             text-align: center; display: none; }
+  #soundon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; font-size: 26px;
+             padding: 16px 28px; border-radius: 12px; border: 2px solid var(--gold); background: rgba(11,18,32,.9);
+             color: var(--text); cursor: pointer; }
   #lanekey { display: none; margin-top: 8px; font-size: 15px; }
   #lanekey .lk { padding: 1px 0; white-space: nowrap; }
   #lanekey .ln { display: inline-block; width: 20px; color: var(--dim); }
@@ -98,6 +104,8 @@
         <div id="lanekey"></div></div>
       <div id="clock"></div>
       <div id="result"></div>
+      <div id="caption"></div>
+      <button id="soundon">Click to turn the commentary on</button>
     </div>
     <div class="panel" id="league"><h2>League table</h2><table id="table"></table></div>
   </div>
@@ -131,6 +139,39 @@ function clubColors() {
     out[r.club] = r.coach ? AI_COLOR[r.id] : PALETTE[i++ % PALETTE.length];
   return out;
 }
+
+// ------------------------------------------------------------------ commentary (voice + captions)
+// live.py writes voice.json and WAV clips. Week clips play once, in order; race clips play when the
+// 3D replay of that final starts (intro) and finishes (result), the first time it is replayed.
+const voice = (() => {
+  const queue = []; let busy = false, data = null, weekKey = null, audioOk = true, blocked = false;
+  const played = new Set(); const audio = new Audio();
+  function show(text) { const c = $("caption"); c.textContent = text; c.style.display = text ? "block" : "none"; }
+  function next() {
+    if (busy || blocked || !queue.length) return;
+    const clip = queue.shift(); busy = true; show(clip.text);
+    const done = () => { busy = false; show(""); setTimeout(next, 400); };
+    if (!data || !data.audio) { setTimeout(done, 1500 + clip.text.length * 55); return; }   // captions only
+    audio.src = "audio/" + clip.file; audio.onended = done; audio.onerror = done;
+    audio.play().catch(() => { blocked = true; busy = false; queue.unshift(clip); show(""); $("soundon").style.display = "block"; });
+  }
+  $("soundon").addEventListener("click", () => { blocked = false; $("soundon").style.display = "none"; next(); });
+  return {
+    update(v) {
+      data = v; if (!v || !v.week) return;
+      if (v.week.key !== weekKey) {
+        weekKey = v.week.key; for (const c of v.week.clips) queue.push(c);
+        if (queue.length > 10) queue.splice(0, queue.length - 10);     // fast weeks: skip stale lines
+        next();
+      }
+    },
+    race(event, part) {
+      if (!data || !data.race || !data.race.events[event]) return;
+      const id = `${data.race.key}|${event}|${part}`; if (played.has(id)) return; played.add(id);
+      queue.unshift(data.race.events[event][part]); next();
+    },
+  };
+})();
 
 // ------------------------------------------------------------------ 3D blocky lake
 const scene3 = (() => {
@@ -238,9 +279,11 @@ const scene3 = (() => {
       key.append(r);
     });
     key.style.display = "block";
+    voice.race(event, "intro");
     $("result").style.display = "none";
   }
   function showResult() {
+    voice.race(race.event, "result");
     const r = $("result"); r.replaceChildren(); r.style.display = "block";
     const colors = clubColors(); const medal = ["#f1c75b", "#c9d1de", "#d08a54"];
     race.m.finals[race.event].slice(0, 5).forEach((x, i) => {
@@ -364,7 +407,9 @@ function renderStatus() {
 }
 async function poll() {
   try {
-    const [s, st] = await Promise.all([fetch("state.json", {cache: "no-store"}), fetch("status.json", {cache: "no-store"})]);
+    const [s, st, vo] = await Promise.all([fetch("state.json", {cache: "no-store"}), fetch("status.json", {cache: "no-store"}),
+                                           fetch("voice.json", {cache: "no-store"})]);
+    if (vo.ok) voice.update(await vo.json());
     if (s.ok) {
       const next = await s.json();
       if (!state || next.updated !== state.updated) {

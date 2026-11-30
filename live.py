@@ -19,6 +19,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import commentary
+import narrator
 import run
 from engine import MEETS, TURNS_PER_SEASON, week_info
 from reports import console_lines, decision_choice, place_text, week_report
@@ -110,6 +112,43 @@ def stream_state(world, record, path):
             "updated": datetime.now().isoformat(timespec="seconds")}
 
 
+def make_voice(world, entry, voice, previous):
+    """Commentary for the week just played, spoken to WAV files in runs/live/audio (free Windows
+    voices; captions only if speech is not available), listed in runs/live/voice.json for the page.
+    Race clips stay until the next meet; week clips older than the last 3 weeks are deleted."""
+    audio = LIVE / "audio"
+    audio.mkdir(parents=True, exist_ok=True)
+    key = f"{entry['season']}-{entry['turn']}"
+    items = []
+    week = [{"text": t, "file": f"w{entry['season']}_{entry['turn']}_{i}.wav"}
+            for i, t in enumerate(commentary.week_lines(world, entry, run.AI_CLUBS))]
+    items += week
+    race = previous.get("race") or {"key": None, "events": {}}
+    result = world.results[-1] if world.results else None
+    if result and (result["season"], result["turn"]) == (entry["season"], entry["turn"]):
+        names = {run.AI_CLUBS[cid]: commentary.COACH[cid] for cid in run.AI_CLUBS}
+        race = {"key": key, "events": {}}
+        for event, parts in commentary.race_lines(result, names).items():
+            race["events"][event] = {p: {"text": t, "file": f"r{entry['season']}_{entry['turn']}_{event}_{p}.wav"}
+                                     for p, t in parts.items()}
+            items += list(race["events"][event].values())
+    spoken = voice is not None and narrator.synthesize(
+        [{"text": i["text"], "file": str(audio / i["file"])} for i in items], voice)
+    weeks = (previous.get("recent_weeks") or []) + [key]
+    weeks = weeks[-3:]
+    keep = {i["file"] for i in items} | {p["file"] for e in race["events"].values() for p in e.values()}
+    keep |= {f.name for f in audio.glob("w*.wav") if any(f.name.startswith(f"w{k.replace('-', '_')}_") for k in weeks)}
+    for f in audio.glob("*.wav"):
+        if f.name not in keep and f.name != "test.wav":
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    state = {"week": {"key": key, "clips": week}, "race": race, "audio": bool(spoken), "recent_weeks": weeks}
+    write_json(LIVE / "voice.json", state)
+    return state
+
+
 def new_match(args):
     seed = args.seed if args.seed is not None else random.randrange(1, 10**6)
     record = {"seed": seed, "seasons": args.seasons, "demo": args.demo, "live": True,
@@ -164,6 +203,8 @@ def play_match(record, world, path, args):
             f.write(week_report(world, entry, run.AI_CLUBS) + "\n")
         for line in console_lines(world, entry, run.AI_CLUBS):
             print(line, flush=True)
+        if args.voice != "off":
+            args.voice_state = make_voice(world, entry, args.voice, getattr(args, "voice_state", {}))
         write_json(LIVE / "state.json", stream_state(world, record, path))
         status("playing", f"Season {world.season}, week {min(world.turn, TURNS_PER_SEASON)} is next.")
         rest = args.week_seconds - (time.monotonic() - started)
@@ -179,6 +220,9 @@ def main():
     ap.add_argument("--demo", action="store_true", help="no AI calls")
     ap.add_argument("--week-seconds", type=float, default=180, help="minimum seconds per week (default 180)")
     ap.add_argument("--matches", type=int, help="stop after this many matches (default: never)")
+    ap.add_argument("--voice", default=narrator.DEFAULT_VOICE,
+                    help=f"Windows voice for the commentary (default {narrator.DEFAULT_VOICE!r}; "
+                         "'python narrator.py --list' shows them; 'off' for no commentary)")
     ap.add_argument("--claude-model")
     ap.add_argument("--codex-model")
     args = ap.parse_args()
