@@ -81,6 +81,39 @@ default) is the shortest time a week stays on screen. To test the page without a
 python live.py --demo --week-seconds 5
 ```
 
+## Keep it running
+
+Instead of two terminals, one command starts both programs and restarts them if they stop:
+
+```powershell
+.\start_stream.ps1
+```
+
+This runs `python supervisor.py` from the project folder. Options are passed on to `live.py`:
+`--demo`, `--week-seconds` and `--voice`, for example `.\start_stream.ps1 --demo --week-seconds 5`.
+`python supervisor.py --check` shows what it would run and starts nothing. Ctrl+C stops both programs.
+
+- **What it restarts:** it checks every 30 seconds. If `dashboard.py` or `live.py` has stopped, it
+  starts it again. `live.py` always carries on the most recent match: the newest `runs/live-*.json`
+  (by modification time) with `--resume`, so a crash never starts a new league. Only when there is no
+  `live-*.json` at all does it start a new one. With `--demo` it uses the newest `runs/demo-*.json`
+  instead, so a demo never carries on a real-AI match.
+- **Back-off:** if a program keeps crashing, it waits 10 s, then 30 s, then 2 minutes, then 5 minutes
+  between restarts. A program that ran for 10 minutes or more before stopping starts the count again.
+- **One page server:** if something is already serving `http://127.0.0.1:8765` (a dashboard you
+  started yourself), it does not start a second one.
+- **Logs** (appended, in `runs/`): `supervisor.log` has each start, stop and restart with the time
+  and exit code. `supervisor-dashboard.log` and `supervisor-live.log` hold each program's own output.
+
+**Optional: start it when you log on.** `start_stream.ps1` ends with commented-out lines that register
+it with Windows Task Scheduler (`Register-ScheduledTask`, at log-on, as you, no admin rights). Nothing
+is registered until you run those lines yourself. The same file shows how to check and remove the task.
+
+**Keep the PC awake.** The supervisor cannot stop Windows sleeping. In Settings, System, Power, set
+"When plugged in, put my device to sleep after" to Never (and the screen can turn off, but the PC must
+not sleep). A log-on task only runs after you log on, so after a Windows update restart you need to
+log on again (or set up automatic log-on yourself).
+
 ## OBS and YouTube (you do these steps; never paste your stream key into chat)
 
 1. Install OBS Studio from obsproject.com.
