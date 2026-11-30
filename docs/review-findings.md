@@ -1,4 +1,10 @@
-# Code review findings (not fixed yet)
+# Code review findings
+
+**Fixed in the weekly version:** 1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, the facility news limit and
+the trailing-space workout names in 17. **Still open:** 3 (documented in the rules; a return-to-training ramp is
+planned), 9 (judge coaches over many matches), 15, 16 and the Windows timeout point in 17.
+A 300-season mirror test of the weekly version gave Claude 157 vs Codex 143, mean gap 7.8 points
+(standard error 8.5): no measurable seat bias.
 
 From a read-only review of the monthly version. Line numbers may drift; search for the function.
 Items already fixed before the review finished are left out.

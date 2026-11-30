@@ -3,14 +3,18 @@
 This folder explains exactly what the code does, for people and AI agents who need to change it.
 Start here, then read the page for the file you are working on.
 
+> **The code is now weekly (52 turns a season).** engine.md, training.md, ai-and-bots.md and
+> report-and-tests.md still describe the earlier monthly version and are being updated. Where they
+> disagree with the code, the code is right.
+
 | Page | Covers |
 |---|---|
 | [engine.md](engine.md) | `engine.py`: world state, calendar, training turn, racing, national team, money, seasons |
 | [training.md](training.md) | `training.py` (workouts, TRIMP, fitness and fatigue, injury risk) and `monitoring.py` |
 | [ai-and-bots.md](ai-and-bots.md) | `coaches.py` (the Claude and Codex coaches), `bots.py` (rule-based clubs), `run.py` (matches) |
 | [report-and-tests.md](report-and-tests.md) | `viewer.py` (HTML report) and `test_sim.py` |
-| [research.md](research.md) | Published kayak research collected for calibration. **Not applied to the code yet.** |
-| [review-findings.md](review-findings.md) | Problems found by a code review. **Not fixed yet.** |
+| [research.md](research.md) | Published kayak research and open data. Partly applied (see the README table). |
+| [review-findings.md](review-findings.md) | Problems found by a code review, and which are fixed |
 | [realism-plan.md](realism-plan.md) | The phased plan, calibration targets and definition of "done" |
 
 ## What the program is
@@ -39,8 +43,8 @@ test_sim.py     tests all of the above except monitoring.py and the live CLI cal
    rules plus the observation to `claude` and `codex` in parallel and parses one JSON reply each.
    In `--demo` mode the AI seats use the `balanced` bot instead.
 3. `World.step(decisions)` applies all decisions at once: sanitise input, buy upgrades, apply
-   workouts and plans, simulate 28 days of training for every athlete, race the meet if this month has
-   one, pay money, record history, advance the calendar (and run the season end after September).
+   workouts and plans, simulate 7 days of training for every athlete, race the meet if this week has
+   one, pay money, record history, advance the calendar (and run the season end after week 52).
 4. `run.py` appends the AI decisions to the match record, saves it, and rewrites the HTML report.
 
 ## Decision format (what every club sends each turn)
@@ -50,7 +54,7 @@ test_sim.py     tests all of the above except monitoring.py and the live CLI cal
   "workouts": {"<name>": {"mode": "water|drills|gym", "warmup_min": 15, "cooldown_min": 10,
                           "sets": [{"reps": 5, "work_min": 4, "rest_min": 2, "zone": 4}]}},
   "plans":    {"<athlete_id>": {"week": ["<name>", "<name>+<name>", "rest", "...7 days"],
-                                "load": [1.0, 1.1, 1.2, 0.7]}},
+                                "load": 1.0}},
   "entries":  {"M_K1_200": [["<id>"], ["<id>"]], "W_K4_500": [["<id>", "<id>", "<id>", "<id>"]]},
   "upgrades": ["gym|boats|physio|coaching|scouting"],
   "reasoning": "AI seats only, shown in the report",
@@ -87,8 +91,8 @@ python -m unittest -q test_sim
 
 ## Status
 
-- Monthly turns. Weekly turns are planned.
+- Weekly turns with a British-style calendar.
 - Coaches see exact skill scores. `monitoring.py` (realistic measurements) is not connected.
-- The research in [research.md](research.md) and the fixes in [review-findings.md](review-findings.md)
-  are not applied yet.
+- Most review findings are fixed (see [review-findings.md](review-findings.md)).
+- Phase 0 of [realism-plan.md](realism-plan.md) is done; phases 1-6 are not started.
 - No full match with the real AI coaches has been run.
