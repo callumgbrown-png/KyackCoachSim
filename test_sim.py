@@ -14,10 +14,12 @@ import adaptation as ad
 import athletes as ath
 import bots
 import coaches
+import dilemmas
 import engine
 import health
 import monitoring as mon
 import physiology as ph
+import reports
 import run
 import training as tr
 import viewer
@@ -825,12 +827,12 @@ class CoachTests(unittest.TestCase):
     def test_prompt_stays_short(self):
         self.assertEqual(coaches.NOTEBOOK_LIMIT, 1000)
         size, week_, cid = self.longest_prompt(11)
-        self.assertLess(size, 20_000, f"seed 11: prompt of {size} characters in week {week_} ({cid})")
+        self.assertLess(size, coaches.PROMPT_BUDGET, f"seed 11: prompt of {size} characters in week {week_} ({cid})")
 
     def test_prompt_stays_short_on_other_seeds(self):
         sizes = {seed: self.longest_prompt(seed) for seed in (1, 5, 7)}
         worst = max(sizes, key=lambda s: sizes[s])
-        self.assertLess(sizes[worst][0], 20_000,
+        self.assertLess(sizes[worst][0], coaches.PROMPT_BUDGET,
                         "; ".join(f"seed {s}: {n} characters in week {w} ({c})" for s, (n, w, c) in sizes.items()))
 
     def test_compact_prompt_format(self):
@@ -1637,6 +1639,138 @@ class ReportTests(unittest.TestCase):
             raise AssertionError(f"report data contains {token}, which JSON.parse cannot read")
 
         json.loads(data, parse_constant=reject)
+
+
+class DilemmaTests(unittest.TestCase):
+    """Weekly dilemma cards (dilemmas.py) and press statements."""
+
+    def world_at_card(self, kind, seed_range=range(40)):
+        """A fresh world advanced (with bots) to the first week that draws a card of this kind."""
+        for seed in seed_range:
+            world = run.new_world(seed, 1)
+            while world.turn < 40:
+                card = dilemmas.draw(world, world.clubs["claude"])
+                if card and card["kind"] == kind:
+                    return world, card
+                obs = {c: world.observation(c) for c in world.clubs}
+                world.step({c: bots.decide(obs[c], c if c in bots.PERSONALITIES else "balanced")
+                            for c in world.clubs})
+        self.fail(f"no {kind} card found")
+
+    def test_every_club_gets_the_same_card_about_the_same_slot(self):
+        world = run.new_world(3, 1)
+        seen = 0
+        while world.turn < 30:
+            cards = {cid: dilemmas.draw(world, club) for cid, club in world.clubs.items()}
+            kinds = {c["kind"] if c else None for c in cards.values()}
+            self.assertEqual(len(kinds), 1)
+            slots = {[a["id"] for a in world.clubs[cid]["athletes"]].index(c["athlete"])
+                     for cid, c in cards.items() if c and c["athlete"]}
+            self.assertLessEqual(len(slots), 1)
+            seen += any(cards.values())
+            obs = {c: world.observation(c) for c in world.clubs}
+            world.step({c: bots.decide(obs[c], c if c in bots.PERSONALITIES else "balanced") for c in world.clubs})
+        self.assertGreater(seen, 5)
+
+    def test_no_cards_in_meet_weeks(self):
+        world = run.new_world(1, 1)
+        for turn in MEETS:
+            world.turn = turn
+            self.assertIsNone(dilemmas.draw(world, world.clubs["claude"]))
+
+    def test_observation_shows_options_but_not_the_hidden_truth(self):
+        world, card = self.world_at_card("sore_shoulder")
+        view = world.observation("claude")["dilemma"]
+        self.assertEqual(set(view), {"card", "text", "options", "default"})
+        self.assertNotIn('"real"', json.dumps(view))
+        prompt = coaches.build_prompt(world.observation("claude"), "")
+        self.assertIn("sore shoulder", prompt)
+
+    def test_unknown_answer_uses_the_default(self):
+        world, card = self.world_at_card("rest_request")
+        a = next(x for x in world.clubs["claude"]["athletes"] if x["id"] == card["athlete"])
+        trust = a["trust"]
+        self.assertEqual(dilemmas.apply(world, world.clubs["claude"], card, "<script>"), "easy")
+        self.assertEqual(a["trust"], trust + 3)
+
+    def test_rest_grant_means_no_training_and_more_trust(self):
+        world, card = self.world_at_card("rest_request")
+        aid = card["athlete"]
+        a = next(x for x in world.clubs["claude"]["athletes"] if x["id"] == aid)
+        trust = a["trust"]
+        world.step({"claude": {"dilemma": "grant"}})
+        self.assertEqual(a["load_log"]["minutes"], 0)
+        self.assertGreater(a["trust"], trust)
+
+    def test_camp_costs_money_opens_the_timetable_and_ends(self):
+        world, card = self.world_at_card("camp_offer")
+        club = world.clubs["claude"]
+        money = club["money"]
+        going = [a for a in club["athletes"] if not a["injured"]]
+        world.step({"claude": {"dilemma": "all"}})
+        self.assertLessEqual(club["money"], money - dilemmas.CAMP_COST * len(going) + 2000)
+        a = going[0]
+        self.assertTrue(dilemmas.active(a, "camp", world.week_index()))       # second camp week
+        for _ in range(2):
+            world.step({})
+        self.assertFalse(dilemmas.active(a, "camp", world.week_index()))
+
+    def test_camp_refused_without_money(self):
+        world, card = self.world_at_card("camp_offer")
+        club = world.clubs["claude"]
+        club["money"] = 100
+        dilemmas.apply(world, club, card, "all")
+        self.assertEqual(club["money"], 100)
+        self.assertTrue(any("Camp refused" in n for n in club["news"]))
+
+    def test_broken_sponsor_deal_costs_money(self):
+        world, card = self.world_at_card("sponsor_deal")
+        club = world.clubs["claude"]
+        world.step({"claude": {"dilemma": "accept"}})
+        self.assertIsNotNone(club["obligation"])
+        while world.turn < card["meet"]:
+            world.step({})
+        money = club["money"]
+        world.step({"claude": {"entries": {}}})              # no boats at the meet
+        self.assertIsNone(club["obligation"])
+        self.assertTrue(any("Sponsor deal broken" in n for n in club["news"]))
+        self.assertLess(club["money"], money - dilemmas.SPONSOR_PENALTY + 2000)
+
+    def test_press_is_cleaned_capped_and_published(self):
+        world = run.new_world(2, 1)
+        world.step({"claude": {"press": "We\x00 will   win\n" + "x" * 500}})
+        press = dict(world.observation("codex")["press_last_week"])
+        text = press[world.clubs["claude"]["name"]]
+        self.assertTrue(text.startswith("We will win x"))
+        self.assertLessEqual(len(text), engine.PRESS_LIMIT)
+        world.step({})
+        self.assertEqual(world.observation("codex")["press_last_week"], [])
+
+    def test_garbage_dilemma_and_press_are_ignored(self):
+        world = run.new_world(4, 1)
+        for junk in (None, 5, ["grant"], {"x": 1}, float("nan")):
+            world.step({"claude": {"dilemma": junk, "press": junk}, "codex": "nonsense"})
+        self.assertFalse(world.finished)
+
+    def test_replay_is_exact_with_dilemmas(self):
+        world, record = play(6)
+        again = run.replay(record)
+        self.assertEqual([c["points"] for c in world.standings()], [c["points"] for c in again.standings()])
+        self.assertEqual(world.clubs["claude"]["money"], again.clubs["claude"]["money"])
+
+    def test_weekly_report_shows_dilemma_and_press(self):
+        world = run.new_world(5, 1)
+        record = {"seed": 5, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        found = False
+        while world.turn < 25 and not found:
+            entry = run.play_turn(world, record, True, {})
+            entry["decisions"]["claude"]["press"] = "Bring it on."
+            text = reports.week_report(world, entry, run.AI_CLUBS)
+            if entry.get("dilemmas"):
+                self.assertIn("Dilemma:", text)
+                found = True
+            self.assertIn('Press statement: "Bring it on."', text)
+        self.assertTrue(found)
 
 
 if __name__ == "__main__":

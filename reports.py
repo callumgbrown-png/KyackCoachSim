@@ -69,6 +69,12 @@ def club_summary(world, entry, cid, name):
     }
 
 
+def decision_choice(entry, cid, card):
+    """The option that was applied: the coach's answer if it is one of the options, else the default."""
+    choice = (entry.get("decisions", {}).get(cid) or {}).get("dilemma")
+    return choice if choice in card["options"] else card["default"]
+
+
 def week_report(world, entry, ai_clubs):
     """Markdown for one week, covering every AI club."""
     season, turn = entry["season"], entry["turn"]
@@ -89,6 +95,13 @@ def week_report(world, entry, ai_clubs):
                   f"Money {s['money']:,} ({sign}{s['money_change']:,})."]
         if s["reasoning"]:
             lines.append(f"- Coach's reasoning: {s['reasoning'][:400]}")
+        card = entry.get("dilemmas", {}).get(cid)
+        if card:
+            choice = decision_choice(entry, cid, card)
+            lines.append(f"- Dilemma: {card['text']} Chose **{choice}** ({card['options'][choice]}).")
+        press = str((entry.get("decisions", {}).get(cid) or {}).get("press") or "").strip()
+        if press:
+            lines.append(f"- Press statement: \"{press[:160]}\"")
         decided = []
         if s["plans_sent"]:
             decided.append(f"changed {s['plans_sent']} plan(s)")

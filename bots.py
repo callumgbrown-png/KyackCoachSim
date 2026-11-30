@@ -61,6 +61,17 @@ PHASE_WEEKS = {
 }
 CYCLE = [0.95, 1.05, 1.15, 0.75]    # three building weeks and one easier week
 
+# Each personality's answer to the weekly dilemma card (dilemmas.CARDS); missing = the card's default.
+DILEMMA_CHOICES = {
+    "grinder": {"rest_request": "refuse", "exam_stress": "refuse", "race_up": "yes", "camp_offer": "all"},
+    "racer": {"sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "push_on"},
+    "academy": {"rest_request": "grant", "race_up": "yes", "camp_offer": "juniors", "media_day": "accept",
+                "sore_shoulder": "rest"},
+    "cautious": {"rest_request": "grant", "sore_shoulder": "scan"},
+    "engineer": {"sponsor_deal": "accept", "camp_offer": "seniors", "sore_shoulder": "scan"},
+    "balanced": {"camp_offer": "all", "media_day": "accept", "sore_shoulder": "scan"},
+}
+
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -170,4 +181,11 @@ def decide(obs, personality):
         if club["money"] - club["upgrade_costs"][f] > p["reserve"]:
             upgrades = [f]
 
-    return {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades, "tests": tests}
+    decision = {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades, "tests": tests}
+    card = obs.get("dilemma")
+    if card:
+        choice = DILEMMA_CHOICES[personality].get(card["card"], card["default"])
+        if card["card"] == "camp_offer" and club["money"] - 7000 < p["reserve"]:
+            choice = "none"           # a camp costs up to 7,000 for the whole squad
+        decision["dilemma"] = choice
+    return decision

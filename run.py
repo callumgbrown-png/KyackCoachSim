@@ -111,7 +111,8 @@ def play_turn(world, record, demo, models):
             if isinstance(note, str):
                 record["notebooks"][cid] = note[:coaches.NOTEBOOK_LIMIT]
     entry = {"season": world.season, "turn": world.turn,
-             "decisions": {cid: decisions[cid] for cid in AI_CLUBS}, "errors": errors}
+             "decisions": {cid: decisions[cid] for cid in AI_CLUBS}, "errors": errors,
+             "dilemmas": {cid: observations[cid]["dilemma"] for cid in AI_CLUBS if observations[cid]["dilemma"]}}
     if not demo:
         entry["models"] = {cid: models.get(cid) for cid in AI_CLUBS}
     # Taken before the step: a season end swaps retirees out, and injury status decides who trains.

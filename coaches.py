@@ -13,12 +13,14 @@ from pathlib import Path
 
 import monitoring as mon
 import training as tr
+from dilemmas import CAMP_DOSE
 from engine import (BOATS, BOATS_PER_CLUB, CONDITIONS, ENTRY_FEE, FACILITIES, FORECAST_ACCURACY,
                     JUNIOR_MAX_AGE, LANES, MAX_EVENTS_PER_ATHLETE, MAX_LEVEL, MAX_UPGRADES_PER_TURN, MEETS,
-                    NATIONAL_GRANT, NATIONAL_PLACES, NATIONAL_POINTS, POINTS, PRIZES, STANDARD, TESTS,
+                    NATIONAL_GRANT, NATIONAL_PLACES, NATIONAL_POINTS, POINTS, PRESS_LIMIT, PRIZES, STANDARD, TESTS,
                     TURNS_PER_SEASON, week_info)
 
 TIMEOUT = 600
+PROMPT_BUDGET = 22_000   # largest prompt allowed (checked by test_sim over full demo seasons)
 NOTEBOOK_LIMIT = 1000
 
 MEET_TEXT = "; ".join(
@@ -86,6 +88,13 @@ raise it; fatigue, monotony, being left out, injury and debt lower it).
 FACILITIES (levels 1-{MAX_LEVEL}, {MAX_UPGRADES_PER_TURN} upgrade/week, +70/week upkeep per level): {"; ".join(f"{k}: {v}" for k, v in FACILITIES.items())}.
 MONEY: income grows with reputation; costs are running costs, upkeep and entry fees; debt hurts morale and reputation.
 
+DILEMMAS: most weeks without a meet bring a "dilemma" card (the same for every club) with options; answer
+"dilemma": "<option>" or the default applies. Choices move hidden athlete trust (which changes how many sessions
+they actually do), morale, money, reputation and load; some carry hidden truths (a sore shoulder may be real).
+Camps: 2 weeks with no school, work or exams and training counted x{CAMP_DOSE}, paid per athlete.
+PRESS: "press" (max {PRESS_LIMIT} chars) is published to every club next week; rivals' statements are in
+press_last_week. Bluff, needle or stay quiet. There is no safe strategy that wins: commit to a plan and own it.
+
 REPLY with ONE JSON object and nothing else. Every key is optional; send only what changes:
 {{"workouts": {{"name": {{"mode": "water", "warmup_min": 15, "cooldown_min": 10,
                         "sets": [{{"reps": 5, "work_min": 4, "rest_min": 2, "zone": 4}}]}}}},
@@ -93,6 +102,8 @@ REPLY with ONE JSON object and nothing else. Every key is optional; send only wh
  "entries": {{"M_K1_200": [["id"], ["id"]], "W_K2_500": [["id","id"], ["id","id"]]}},
  "upgrades": ["facility_name"],
  "tests": {{"<athlete_id>": "tt1000"}},
+ "dilemma": "<option>",
+ "press": "public statement",
  "reasoning": "2-3 sentences explaining this week's strategy",
  "notebook": "private notes to your future self, max {NOTEBOOK_LIMIT} characters"}}
 Each event is a list of boats; each boat a list of athlete ids. Entries count only in meet weeks.
@@ -122,6 +133,9 @@ def compact(obs):
     for row in obs["league_table"]:
         row["club"] = codes[row["club"]]
     obs["league_table"] = _table(obs["league_table"])
+    obs["press_last_week"] = {codes.get(name, name): text for name, text in obs.get("press_last_week", [])}
+    if obs.get("dilemma"):
+        obs["dilemma"].pop("card", None)
     squad_ids = {a["id"] for a in club["athletes"]}
     crews = sorted(((k, v) for k, v in club["crew_cohesion"].items() if set(k.split("+")) <= squad_ids),
                    key=lambda kv: -kv[1])
@@ -190,7 +204,7 @@ def build_prompt(obs, notebook):
             f"CURRENT SITUATION (JSON):\n{json.dumps(compact(obs), separators=(',', ':'))}\n")
 
 
-DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "tests", "reasoning", "notebook"}
+DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "tests", "dilemma", "press", "reasoning", "notebook"}
 MAX_REPLY = 200_000
 
 

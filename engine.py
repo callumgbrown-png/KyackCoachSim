@@ -10,6 +10,7 @@ import random
 from datetime import date, timedelta
 
 import adaptation as ad
+import dilemmas as dl
 import athletes as ath
 import health
 import life as lf
@@ -134,6 +135,7 @@ MAX_LEVEL = 5
 MAX_UPGRADES_PER_TURN = 1
 START_MONEY = 25000
 MAX_NEWS = 30
+PRESS_LIMIT = 160            # characters in a club's weekly press statement
 
 FIRST = {"M": "Ben Dai Finn Hamish Jonas Kai Mads Oskar Rory Tomas Viktor Yusuf Anders Dmitri Femi Hugo".split(),
          "W": "Aoife Cara Eilidh Gwen Isla Lena Nia Petra Saoirse Una Wren Zofia Celia Elin Greta Ines".split()}
@@ -176,12 +178,18 @@ class World:
                                "facilities": {f: 1 for f in FACILITIES}, "athletes": squad,
                                "points": 0, "season_points": 0, "titles": 0, "medals": [0, 0, 0],
                                "national_places": 0, "cohesion": {}, "news": [], "plans": {},
+                               "obligation": None,
                                "library": {k: tr.clean_workout(w) for k, w in DEFAULT_LIBRARY.items()}}
         self.results = []
         self.national_teams = []
         self.history = []
         self.champions = []
+        self.press = {}            # club name -> last week's press statement
         self.finished = False
+
+    def week_index(self):
+        """Weeks since the start of the match (1 = season 1 week 1)."""
+        return (self.season - 1) * TURNS_PER_SEASON + self.turn
 
     # Every random draw has its own named stream, so a club's training choices never change another
     # club's training luck. Race draws do depend on who entered.
@@ -221,7 +229,7 @@ class World:
         t.update(name=name, gender=gender, fatigue=18.0, morale=70.0, injured=0, injury=None, niggle=False,
                  ill=0, national=None, ctl=START_LOAD, atl=START_LOAD, weeks=[START_LOAD * 7] * 3,
                  load_log=None, health=health.new_state(gender, t["fragility"]), measured=[], race_trimp=0.0,
-                 tests=[])
+                 tests=[], effects=[])
         return t
 
     # ---------------------------------------------------------------- what a club can see
@@ -359,6 +367,8 @@ class World:
                               "reputation": round(c["reputation"])} for c in table],
             "national_team": team,
             "last_meet": last,
+            "dilemma": self._dilemma_view(club),
+            "press_last_week": [[name, text] for name, text in sorted(self.press.items())],
         }
         return json.loads(json.dumps(obs))
 
@@ -372,12 +382,20 @@ class World:
                 a["out"] = a["injured"] > 0      # out for this whole week, as the coach was told
                 a["hurt"] = None                 # set if something happens during this week
         clean = {cid: self._sanitise(decisions.get(cid) or {}) for cid in self.clubs}
+        cards = {cid: dl.draw(self, club) for cid, club in self.clubs.items()}
         self._upgrades(clean)
+        for cid, card in cards.items():
+            if card:
+                clean[cid]["dilemma_choice"] = dl.apply(self, self.clubs[cid], card, clean[cid]["dilemma"])
+        self.press = {self.clubs[cid]["name"]: clean[cid]["press"] for cid in self.clubs if clean[cid]["press"]}
         self._training(clean)
         if self.turn in MEETS:
             entries = {cid: self._entries(self.clubs[cid], clean[cid]) for cid in self.clubs}
             self._meet(entries)
         self._measure()
+        for c in self.clubs.values():
+            for a in c["athletes"]:
+                dl.prune(a, self.week_index() + 1)
         self._finances()
         self._snapshot()
         self._advance()
@@ -399,8 +417,17 @@ class World:
         boats = {e: [strs(b) for b in entries[e]] if isinstance(entries.get(e), list) else [] for e in EVENTS}
         tests = d.get("tests") if isinstance(d.get("tests"), dict) else {}
         tests = {str(k): v for k, v in list(tests.items())[:200] if isinstance(v, str) and v in TESTS}
+        dilemma = d.get("dilemma") if isinstance(d.get("dilemma"), str) else None
+        press = d.get("press") if isinstance(d.get("press"), str) else ""
+        press = " ".join("".join(ch if ch.isprintable() else " " for ch in press).split())[:PRESS_LIMIT]
         return {"workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
-                "tests": tests}
+                "tests": tests, "dilemma": dilemma, "press": press}
+
+    def _dilemma_view(self, club):
+        if self.turn > TURNS_PER_SEASON:
+            return None
+        card = dl.draw(self, club)
+        return dl.view(card) if card else None
 
     def _upgrades(self, clean):
         for cid, club in self.clubs.items():
@@ -479,9 +506,22 @@ class World:
                     done = health.restricted_done(plan, lib, h["injury"])
                     run = {"week": plan["week"], "load": plan["load"] * health.INJURED_LOAD}
                 else:
-                    done = lf.done_matrix(self.rng("attend", self.season, self.turn, cid, a["id"]), a["life"],
+                    now = self.week_index()
+                    camp = dl.active(a, "camp", now)
+                    life = a["life"]
+                    if camp:     # at camp: no school, work or exams
+                        life = {**life, "slots": [[True, True] for _ in range(7)], "exam_weeks": []}
+                        exam = False
+                    done = lf.done_matrix(self.rng("attend", self.season, self.turn, cid, a["id"]), life,
                                           self.turn, plan, a["trust"], a["fatigue"])
-                    run = {"week": plan["week"], "load": plan["load"] * health.volume_factor_planned(h)}
+                    factor = health.volume_factor_planned(h)
+                    for e in dl.active(a, "load", now):
+                        factor *= e["value"]
+                    if dl.active(a, "rest", now):
+                        done = tr.NONE_DONE
+                    if dl.active(a, "no_saturday", now):
+                        done = tuple(row if d != RACE_WEEKDAY else (False,) * len(row) for d, row in enumerate(done))
+                    run = {"week": plan["week"], "load": plan["load"] * factor}
                 tol = tr.tolerance(a["age"], fac["physio"], a["gender"])
                 week = tr.simulate_week(run, lib, a["gender"], a["ctl"], a["atl"], a["weeks"], done,
                                         atl_days=atl_base / a["recovery"])
@@ -499,7 +539,7 @@ class World:
                 if kind and health.available(h):
                     a["tests"] = [(6, kind)]
                     self._add_load(a, mon.TEST_TRIMP[kind])
-                self._adapt(a, week, fac, tol)
+                self._adapt(a, week, fac, tol, camp=dl.active(a, "camp", self.week_index()))
                 volume = week["minutes"] / planned_min if planned_min > 0 else 0.0
                 a["health"], events = health.health_week(self.rng("health", self.season, self.turn, cid, a["id"]),
                                                          h, week, tol, fac["physio"], volume, winter, exam)
@@ -538,13 +578,14 @@ class World:
         a["atl"] += trimp * k_atl
 
     @staticmethod
-    def _adapt(a, week, fac, tol):
-        """Move the hidden capacities with adaptation.adapt_week. Facilities and a national-team place
-        raise the matching dose (game assumptions TRAINING_FACILITY, NATIONAL_CAMP)."""
+    def _adapt(a, week, fac, tol, camp=()):
+        """Move the hidden capacities with adaptation.adapt_week. Facilities, a national-team place and
+        a training camp raise the matching dose (game assumptions TRAINING_FACILITY, NATIONAL_CAMP,
+        dilemmas.CAMP_DOSE)."""
         dose = ad.dose_from_week(week)
         gym = 1 + TRAINING_FACILITY * (fac["gym"] - 1)
         coach = 1 + TRAINING_FACILITY * (fac["coaching"] - 1)
-        camp = NATIONAL_CAMP if a["national"] else 1.0
+        camp = (NATIONAL_CAMP if a["national"] else 1.0) * (camp[0]["value"] if camp else 1.0)
         dose = {"cp": dose["cp"] * coach * camp, "wprime": dose["wprime"] * gym * camp,
                 "fmax": dose["fmax"] * gym * camp, "eff": dose["eff"] * coach * camp}
         fresh = ad.freshness_from_load(a["ctl"], a["atl"], tol)
@@ -665,6 +706,8 @@ class World:
                 if a["id"] not in raced and not a["out"] and not a["hurt"]:
                     a["morale"] = clamp(a["morale"] - 3, 0, 100)
         self.results.append(report)
+        for cid, club in self.clubs.items():
+            dl.check_obligation(self, club, sum(len(boats) for boats in entries[cid].values()))
 
     def _race_event(self, event, weather, field):
         """Straight final if the boats fit the lanes, otherwise two heats, a semi-final and a final.
