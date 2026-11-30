@@ -1312,3 +1312,14 @@ class WeeklyReportTests(unittest.TestCase):
         import reports
         self.assertEqual([reports.ordinal(n) for n in (1, 2, 3, 4, 8, 11, 12, 13, 21)],
                          ["1st", "2nd", "3rd", "4th", "8th", "11th", "12th", "13th", "21st"])
+
+
+class JointPlaceTests(unittest.TestCase):
+    def test_equal_points_share_a_place(self):
+        import reports
+        world = run.new_world(5, 1)
+        world.step({})
+        self.assertEqual(reports.place_text(world, "claude"), "joint 1st of 8")
+        world.history[-1]["clubs"]["claude"]["points"] = 10
+        self.assertEqual(reports.place_text(world, "claude"), "1st of 8")
+        self.assertEqual(reports.place_text(world, "codex"), "joint 2nd of 8")

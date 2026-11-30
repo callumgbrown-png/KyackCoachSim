@@ -18,9 +18,16 @@ def _event_name(event):
 
 
 def _league(world):
+    """Place by points; clubs on equal points share a place (shown as joint)."""
     clubs = world.history[-1]["clubs"]
-    order = sorted(clubs, key=lambda cid: (-clubs[cid]["points"], world.clubs[cid]["name"]))
-    return {cid: i + 1 for i, cid in enumerate(order)}
+    return {cid: 1 + sum(1 for o in clubs.values() if o["points"] > c["points"]) for cid, c in clubs.items()}
+
+
+def place_text(world, cid):
+    clubs = world.history[-1]["clubs"]
+    place = _league(world)[cid]
+    joint = sum(1 for o in clubs.values() if o["points"] == clubs[cid]["points"]) > 1
+    return f"{'joint ' if joint else ''}{ordinal(place)} of {len(clubs)}"
 
 
 def club_summary(world, entry, cid, name):
@@ -75,7 +82,7 @@ def week_report(world, entry, ai_clubs):
         s = club_summary(world, entry, cid, name)
         sign = "+" if s["money_change"] >= 0 else ""
         lines += ["", f"### {name}",
-                  f"- League: {ordinal(s['position'])} of {len(world.clubs)}, {s['points']} points"
+                  f"- League: {place_text(world, cid)}, {s['points']} points"
                   f" ({'+' + str(s['points_this_week']) if s['points_this_week'] else 'none'} this week). "
                   f"Money {s['money']:,} ({sign}{s['money_change']:,})."]
         if s["reasoning"]:
@@ -115,7 +122,7 @@ def console_lines(world, entry, ai_clubs):
     out = []
     for cid, name in ai_clubs.items():
         s = club_summary(world, entry, cid, name)
-        text = (f"  {name}: {ordinal(s['position'])} of {len(world.clubs)}, {s['points']} pts"
+        text = (f"  {name}: {place_text(world, cid)}, {s['points']} pts"
                 f" (+{s['points_this_week']}), {s['hours']} h, {s['athletes_out']} out, fatigue {s['mean_fatigue']}")
         if s["races"]:
             medals = sum(1 for r in s["races"] if r["reached"] == "final" and r["place"] <= 3 and r["status"] is None)
