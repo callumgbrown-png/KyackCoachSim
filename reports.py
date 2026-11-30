@@ -75,6 +75,8 @@ def week_report(world, entry, ai_clubs):
     monday, race_day, phase = week_info(season, turn)
     meet = MEETS.get(turn)
     lines = [f"## Season {season}, week {turn} ({monday:%d %b %Y}) - {phase}"]
+    if entry.get("models"):
+        lines.append("Models: " + ", ".join(f"{ai_clubs[c]} = {m or 'tool default'}" for c, m in entry["models"].items()))
     if meet:
         result = world.results[-1]
         lines.append(f"Meet: **{meet[0]}** on {race_day:%a %d %b}, {result['conditions']}.")

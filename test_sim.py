@@ -1323,3 +1323,32 @@ class JointPlaceTests(unittest.TestCase):
         world.history[-1]["clubs"]["claude"]["points"] = 10
         self.assertEqual(reports.place_text(world, "claude"), "1st of 8")
         self.assertEqual(reports.place_text(world, "codex"), "joint 2nd of 8")
+
+
+class ModelPinningTests(unittest.TestCase):
+    def test_defaults_are_exact_models(self):
+        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+
+    def test_change_on_resume_is_logged(self):
+        record = {"models": {"claude": None, "codex": None}}
+        lines = run.set_models(record, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}, 1, 2)
+        self.assertEqual(record["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        self.assertEqual([c["club"] for c in record["model_changes"]], ["claude", "codex"])
+        self.assertEqual(record["model_changes"][1], {"season": 1, "week": 2, "club": "codex",
+                                                      "from": None, "to": "gpt-6-astra"})
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(run.set_models(record, {"claude": None, "codex": "gpt-6-astra"}, 1, 3), [])
+        self.assertEqual(len(record["model_changes"]), 2)
+
+    def test_each_live_week_records_its_models(self):
+        world = run.new_world(4, 1)
+        record = {"seed": 4, "seasons": 1, "demo": False, "notebooks": {"claude": "", "codex": ""}, "log": []}
+        original = coaches.ai_decide
+        coaches.ai_decide = lambda cid, obs, note, model: ({"reasoning": f"{cid} on {model}"}, None)
+        try:
+            entry = run.play_turn(world, record, False, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        finally:
+            coaches.ai_decide = original
+        self.assertEqual(entry["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        import reports
+        self.assertIn("Kingfisher Paddlers = gpt-6-astra", reports.week_report(world, entry, run.AI_CLUBS))
