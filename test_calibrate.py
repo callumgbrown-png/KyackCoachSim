@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import calibrate as cal
+import run
 
 
 class TestHarness(unittest.TestCase):
@@ -21,7 +22,7 @@ class TestHarness(unittest.TestCase):
             self.assertTrue(d["races"])
             self.assertTrue(d["season_change"])
             self.assertTrue(d["taper"])
-            self.assertEqual(set(d["rank"]), {"claude", "codex"})
+            self.assertEqual(set(d["rank"]), set(run.AI_CLUBS))
 
     def test_rows(self):
         for rid in ("time.win.M500", "time.median.W1000", "time.ratio.1000", "injury.rate.all", "injury.share",

@@ -41,8 +41,8 @@ class StreamStateTests(unittest.TestCase):
             record["log"].append(run.play_turn(world, record, True, {}))
         state = json.loads(json.dumps(live.stream_state(world, record, Path("demo-9.json"))))
         self.assertEqual(len(state["standings"]), 8)
-        self.assertEqual({r["coach"] for r in state["standings"]}, {None, "Claude", "Codex"})
-        self.assertEqual(set(state["coaches"]), {"claude", "codex"})
+        self.assertEqual({r["coach"] for r in state["standings"]}, {None, "Claude", "Codex", "Gemini"})
+        self.assertEqual(set(state["coaches"]), set(run.AI_CLUBS))
         finals = state["last_meet"]["finals"]
         self.assertTrue(any(len(lanes) > 3 for lanes in finals.values()))      # whole finals for the replay
         self.assertEqual(len(state["chart"]["weeks"]), len(world.history))

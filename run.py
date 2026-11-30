@@ -21,13 +21,15 @@ from viewer import write_report
 
 HERE = Path(__file__).parent
 # Neutral names, so neither coach can tell which rival club the other AI runs.
-AI_CLUBS = {"claude": "Otterburn Kayak Club", "codex": "Kingfisher Paddlers"}
+AI_CLUBS = {"claude": "Otterburn Kayak Club", "codex": "Kingfisher Paddlers", "gemini": "Carbon Blade KC"}
+# Gemini took over the "engineer" rival's club; the other learning bots still play.
+RIVALS = {k: p for k, p in bots.PERSONALITIES.items() if k != "engineer"}
 
 
 # Each match records the exact model for each AI, so a tool's default changing mid-season cannot
 # silently swap the model. Change these to change the models used for new matches.
 # Small, cheap, fast models: cheap enough for 24/7 play; change with --claude-model/--codex-model.
-DEFAULT_MODELS = {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"}
+DEFAULT_MODELS = {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna", "gemini": "gemini-3.5-flash-lite"}
 
 
 def set_models(record, requested, season, turn):
@@ -48,7 +50,7 @@ def set_models(record, requested, season, turn):
 
 
 def new_world(seed, seasons):
-    clubs = list(AI_CLUBS.items()) + [(k, p["name"]) for k, p in bots.PERSONALITIES.items()]
+    clubs = list(AI_CLUBS.items()) + [(k, p["name"]) for k, p in RIVALS.items()]
     return World(seed, seasons, clubs)
 
 
@@ -88,7 +90,7 @@ def play_turn(world, record, demo, models):
     If an AI seat fails, the other seat's answer is kept in record["pending"], so on resume only the
     failed seat is asked again (no free second try for the seat that answered)."""
     observations = {cid: world.observation(cid) for cid in world.clubs}
-    decisions = {cid: bot_decide(world, observations[cid], cid) for cid in bots.PERSONALITIES}
+    decisions = {cid: bot_decide(world, observations[cid], cid) for cid in RIVALS}
     errors = {}
     pending = record.setdefault("pending", {})
     if pending and (pending.get("season"), pending.get("turn")) != (world.season, world.turn):
@@ -99,9 +101,9 @@ def play_turn(world, record, demo, models):
     else:
         answered = dict(pending.get("decisions", {}))
         ask = [cid for cid in AI_CLUBS if cid not in answered]
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=len(AI_CLUBS)) as pool:
             jobs = {cid: pool.submit(coaches.ai_decide, cid, observations[cid],
-                                     record["notebooks"][cid], models[cid]) for cid in ask}
+                                     record["notebooks"].get(cid, ""), models.get(cid)) for cid in ask}
         for cid, job in jobs.items():
             decision, error = job.result()
             if error:
@@ -136,7 +138,7 @@ def replay(record):
     Exact only with the same code version that recorded the match."""
     world = new_world(record["seed"], record["seasons"])
     for entry in record["log"]:
-        decisions = {cid: bot_decide(world, world.observation(cid), cid) for cid in bots.PERSONALITIES}
+        decisions = {cid: bot_decide(world, world.observation(cid), cid) for cid in RIVALS}
         decisions.update(entry["decisions"])
         world.step(decisions)
     return world
@@ -157,6 +159,7 @@ def main():
     ap.add_argument("--turns", type=int, help="stop after this many weeks (resume later)")
     ap.add_argument("--claude-model", help=f"default for a new match: {DEFAULT_MODELS['claude']}")
     ap.add_argument("--codex-model", help=f"default for a new match: {DEFAULT_MODELS['codex']}")
+    ap.add_argument("--gemini-model", help=f"default for a new match: {DEFAULT_MODELS['gemini']}")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -165,14 +168,13 @@ def main():
         path = args.resume
         record = json.loads(path.read_text(encoding="utf-8"))
         world = replay(record)
-        for line in set_models(record, {"claude": args.claude_model, "codex": args.codex_model},
+        for line in set_models(record, {cid: getattr(args, cid + "_model") for cid in AI_CLUBS},
                                world.season, world.turn):
             print(line)
     else:
         seed = args.seed if args.seed is not None else random.randrange(1, 10**6)
         record = {"seed": seed, "seasons": max(1, args.seasons), "demo": args.demo,
-                  "models": {"claude": args.claude_model or DEFAULT_MODELS["claude"],
-                             "codex": args.codex_model or DEFAULT_MODELS["codex"]},
+                  "models": {cid: getattr(args, cid + "_model") or DEFAULT_MODELS[cid] for cid in AI_CLUBS},
                   "notebooks": {cid: "" for cid in AI_CLUBS}, "log": []}
         runs = HERE / "runs"
         runs.mkdir(exist_ok=True)

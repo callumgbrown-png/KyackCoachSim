@@ -8,13 +8,13 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kayak Club League</title>
 <style>
-:root{--bg:#eef4f5;--card:#fff;--ink:#10262d;--dim:#58717a;--line:#d5e2e5;--claude:#b34a17;--codex:#08756b;--ctl:#2a78d6;--atl:#eb6834;--tsb:#1baf7a;--meet:#9aaeb4}
-@media(prefers-color-scheme:dark){:root{--bg:#0c171b;--card:#13242a;--ink:#e6f1f3;--dim:#93abb2;--line:#243b43;--claude:#f08a55;--codex:#3fc4b5;--ctl:#3987e5;--atl:#d95926;--tsb:#199e70;--meet:#4f6870}}
+:root{--bg:#eef4f5;--card:#fff;--ink:#10262d;--dim:#58717a;--line:#d5e2e5;--claude:#b34a17;--codex:#08756b;--gemini:#2b5fc7;--ctl:#2a78d6;--atl:#eb6834;--tsb:#1baf7a;--meet:#9aaeb4}
+@media(prefers-color-scheme:dark){:root{--bg:#0c171b;--card:#13242a;--ink:#e6f1f3;--dim:#93abb2;--line:#243b43;--claude:#f08a55;--codex:#3fc4b5;--gemini:#7fa8ff;--ctl:#3987e5;--atl:#d95926;--tsb:#199e70;--meet:#4f6870}}
 *{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main{max-width:1050px;margin:auto}h1{margin:0}h2{margin:0 0 10px;font-size:17px}h3{font-size:15px}.dim{color:var(--dim)}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:16px;overflow-x:auto}
 table{width:100%;border-collapse:collapse}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-.claude{color:var(--claude);font-weight:700}.codex{color:var(--codex);font-weight:700}
+.claude{color:var(--claude);font-weight:700}.codex{color:var(--codex);font-weight:700}.gemini{color:var(--gemini);font-weight:700}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px}.two section{margin:0}
 svg{width:100%;height:auto}select,button{font:inherit;padding:4px 8px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px}
 .scroll{overflow-x:auto;max-width:100%}td.wrap{white-space:normal;min-width:280px}
@@ -26,7 +26,7 @@ label{margin-left:12px;white-space:nowrap}#weekinfo{margin-top:8px}
 <section><h2>Standings</h2><table id="table"></table></section>
 <section><h2>National teams</h2><div id="natrules" class="dim"></div><div id="national"></div></section>
 <section><h2>Championship points over time</h2><div id="chart"></div>
-<div class="dim"><span class="claude">&#9632; Claude</span> &nbsp; <span class="codex">&#9632; Codex</span> &nbsp; grey: code-run clubs &nbsp; dashed: meet weeks</div></section>
+<div class="dim"><span class="claude">&#9632; Claude</span> &nbsp; <span class="codex">&#9632; Codex</span> &nbsp; <span class="gemini">&#9632; Gemini</span> &nbsp; grey: code-run clubs &nbsp; dashed: meet weeks</div></section>
 <section><h2>AI squad training load by week</h2>
 <div class="dim">Squad averages after each week's turn. CTL is fitness, ATL is recent load, TSB (CTL &minus; ATL) is form. Dashed lines mark meets.</div>
 <div id="legend"></div><div id="loadcharts"></div></section>

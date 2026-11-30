@@ -67,7 +67,7 @@ def stream_state(world, record, path):
     turn = min(world.turn, TURNS_PER_SEASON)
     monday, race_day, phase = week_info(world.season, turn)
     names = {cid: c["name"] for cid, c in world.clubs.items()}
-    standings = [{"club": c["name"], "id": c["id"], "coach": {"claude": "Claude", "codex": "Codex"}.get(c["id"]),
+    standings = [{"club": c["name"], "id": c["id"], "coach": commentary.COACH.get(c["id"]),
                   "points": c["points"], "season_points": c["season_points"], "titles": c["titles"],
                   "medals": c["medals"], "money": c["money"], "reputation": round(c["reputation"]),
                   "national_places": c["national_places"]} for c in world.standings()]
@@ -157,8 +157,7 @@ def make_voice(world, entry, voice, previous):
 def new_match(args):
     seed = args.seed if args.seed is not None else random.randrange(1, 10**6)
     record = {"seed": seed, "seasons": args.seasons, "demo": args.demo, "live": True,
-              "models": {"claude": args.claude_model or run.DEFAULT_MODELS["claude"],
-                         "codex": args.codex_model or run.DEFAULT_MODELS["codex"]},
+              "models": {cid: getattr(args, cid + "_model") or run.DEFAULT_MODELS[cid] for cid in run.AI_CLUBS},
               "notebooks": {cid: "" for cid in run.AI_CLUBS}, "log": []}
     runs = HERE / "runs"
     runs.mkdir(exist_ok=True)
@@ -230,6 +229,7 @@ def main():
                          "'python narrator.py --list' shows them; a Windows voice name works offline; 'off' for none)")
     ap.add_argument("--claude-model")
     ap.add_argument("--codex-model")
+    ap.add_argument("--gemini-model")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -237,7 +237,7 @@ def main():
     if args.resume:
         record = json.loads(args.resume.read_text(encoding="utf-8"))
         world = run.replay(record)
-        run.set_models(record, {"claude": args.claude_model, "codex": args.codex_model}, world.season, world.turn)
+        run.set_models(record, {cid: getattr(args, cid + "_model") for cid in run.AI_CLUBS}, world.season, world.turn)
         path = args.resume
     else:
         record, world, path = new_match(args)

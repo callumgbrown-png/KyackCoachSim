@@ -17,9 +17,9 @@ import re
 from engine import MEETS, TURNS_PER_SEASON, week_info
 from reports import place_text
 
-COACH = {"claude": "Claude", "codex": "Codex"}
+COACH = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 MAX_REASON = 170       # characters of a coach's reasoning or press statement read out
-MAX_SENTENCES = 6      # per week, so the commentary fits a 3-minute week
+MAX_SENTENCES = 8      # per week, so the commentary fits a 3-minute week
 PHOTO_FINISH = 0.3     # seconds between first and second in a final
 CLOSE_FINISH = 1.0
 

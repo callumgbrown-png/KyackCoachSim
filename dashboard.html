@@ -7,7 +7,7 @@
 <style>
   :root {
     --bg: #0b1220; --panel: #121b2e; --panel2: #18233a; --line: #26324d; --text: #e8edf7; --dim: #8d9ab5;
-    --claude: #e0875a; --codex: #3fbf9b; --gold: #f1c75b; --silver: #c9d1de; --bronze: #d08a54; --warn: #ff6b6b;
+    --claude: #e0875a; --codex: #3fbf9b; --gemini: #7fa8ff; --gold: #f1c75b; --silver: #c9d1de; --bronze: #d08a54; --warn: #ff6b6b;
     --water: #2a7fd1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -39,7 +39,7 @@
   #racebar { position: absolute; left: 16px; top: 14px; background: rgba(11,18,32,.78); border-radius: 10px; padding: 10px 16px; }
   #racebar .ev { font-size: 26px; font-weight: 800; }
   #racebar .sub { font-size: 17px; color: var(--dim); }
-  #caption { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 78%;
+  #caption { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); max-width: 78%;
              background: rgba(11,18,32,.86); border-radius: 10px; padding: 10px 18px; font-size: 24px; line-height: 1.3;
              text-align: center; display: none; }
   #soundon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; font-size: 26px;
@@ -48,6 +48,13 @@
   #lanekey { display: none; margin-top: 8px; font-size: 15px; }
   #lanekey .lk { padding: 1px 0; white-space: nowrap; }
   #lanekey .ln { display: inline-block; width: 20px; color: var(--dim); }
+  #nowpanel { position: absolute; left: 16px; bottom: 14px; background: rgba(11,18,32,.82); border-radius: 10px;
+              padding: 10px 14px; font-size: 18px; line-height: 1.35; max-width: 56%; }
+  #nowpanel div:first-child { color: var(--gold); font-weight: 700; }
+  #card { position: absolute; right: 16px; top: 76px; width: 430px; background: rgba(11,18,32,.9); border-radius: 10px;
+          border-left: 4px solid var(--gold); padding: 10px 14px; font-size: 17px; line-height: 1.35; display: none; }
+  #card div:first-child { color: var(--gold); font-weight: 800; text-transform: uppercase; letter-spacing: .08em; font-size: 14px; }
+  #scene canvas#lapse { position: absolute; left: 250px; top: 90px; background: rgba(11,18,32,.93); border-radius: 12px; display: none; z-index: 2; }
   #clock { position: absolute; right: 16px; top: 14px; background: rgba(11,18,32,.78); border-radius: 10px; padding: 8px 16px;
            font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
   #result { position: absolute; right: 16px; bottom: 14px; background: rgba(11,18,32,.82); border-radius: 10px; padding: 10px 14px;
@@ -60,14 +67,16 @@
   #league td.n { text-align: right; font-variant-numeric: tabular-nums; }
   #league tr.claude td.name { color: var(--claude); font-weight: 700; }
   #league tr.codex td.name { color: var(--codex); font-weight: 700; }
+  #league tr.gemini td.name { color: var(--gemini); font-weight: 700; }
   .badge { font-size: 12px; padding: 2px 7px; border-radius: 6px; margin-left: 8px; vertical-align: middle; color: #0b1220; font-weight: 800; }
   .pos { color: var(--dim); width: 30px; }
   .name { overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
   .sw { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: middle; }
   /* bottom row */
-  #row2 { display: grid; grid-template-columns: 1fr 1fr 520px; gap: 14px; min-height: 0; }
+  #row2 { display: grid; grid-template-columns: 1fr 1fr 1fr 400px; gap: 14px; min-height: 0; }
   .coach { display: flex; flex-direction: column; gap: 8px; border-top: 5px solid var(--c); }
   .coach .head { display: flex; align-items: baseline; gap: 12px; }
+  .coach .head { flex-wrap: wrap; }
   .coach .who { font-size: 32px; font-weight: 900; color: var(--c); }
   .coach .club { font-size: 18px; color: var(--dim); }
   .coach .figs { margin-left: auto; font-size: 18px; }
@@ -103,6 +112,9 @@
       <div id="racebar"><div class="ev" id="evname">Training on the lake</div><div class="sub" id="evsub"></div>
         <div id="lanekey"></div></div>
       <div id="clock"></div>
+      <div id="nowpanel"></div>
+      <div id="card"></div>
+      <canvas id="lapse" width="860" height="380"></canvas>
       <div id="result"></div>
       <div id="caption"></div>
       <button id="soundon">Click to turn the sound on</button>
@@ -112,6 +124,7 @@
   <div id="row2">
     <div class="panel coach" id="coach-claude" style="--c: var(--claude)"></div>
     <div class="panel coach" id="coach-codex" style="--c: var(--codex)"></div>
+    <div class="panel coach" id="coach-gemini" style="--c: var(--gemini)"></div>
     <div class="panel"><h2>Points race</h2><svg id="chart" viewBox="0 0 1000 190" preserveAspectRatio="none"></svg></div>
   </div>
   <div id="ticker"><div class="tag">LIVE</div><div id="tickview"><div id="ticktext"></div></div></div>
@@ -120,8 +133,9 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const COACH = {claude: "Claude", codex: "Codex"};
-const AI_COLOR = {claude: 0xe0875a, codex: 0x3fbf9b};
+const COACH = {claude: "Claude", codex: "Codex", gemini: "Gemini"};
+const AIS = Object.keys(COACH);
+const AI_COLOR = {claude: 0xe0875a, codex: 0x3fbf9b, gemini: 0x7fa8ff};
 const PALETTE = [0xd94f4f, 0x4f7bd9, 0xd9c84f, 0x9b59d9, 0x59d9d9, 0xd95fb0];
 let state = null, status = null, tickerX = 0;
 
@@ -132,7 +146,7 @@ function ord(n) { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s
 function eventName(e) { const [g, b, d] = e.split("_"); return `${g === "M" ? "Men's" : "Women's"} ${b} ${d} m`; }
 function hex(c) { return "#" + c.toString(16).padStart(6, "0"); }
 
-// Colour per club: the two AI clubs keep theirs, the rest take a fixed palette in name order.
+// Colour per club: the AI clubs keep theirs, the rest take a fixed palette in name order.
 function clubColors() {
   const out = {}; if (!state) return out; let i = 0;
   for (const r of [...state.standings].sort((a, b) => a.club.localeCompare(b.club)))
@@ -288,19 +302,24 @@ const scene3 = (() => {
   }
   water.receiveShadow = true; scene.add(water);
   // banks, grass and blocky trees
-  block(0x5fa84a, 300, 3, 40, 0, -0.5, -64); block(0x5fa84a, 300, 3, 40, 0, -0.5, 64);
-  block(0xc9b27a, 300, 1.2, 4, 0, 0, -45); block(0xc9b27a, 300, 1.2, 4, 0, 0, 45);
+  const grass = [block(0x5fa84a, 300, 3, 40, 0, -0.5, -64), block(0x5fa84a, 300, 3, 40, 0, -0.5, 64)];
+  const sand = [block(0xc9b27a, 300, 1.2, 4, 0, 0, -45), block(0xc9b27a, 300, 1.2, 4, 0, 0, 45)];
   const rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+  const crowns = [];
   for (let i = 0; i < 46; i++) {
     const x = -140 + rnd() * 280, z = (rnd() < .5 ? -1 : 1) * (52 + rnd() * 26), h = 3 + Math.floor(rnd() * 4);
     block(0x7a5230, 1.4, h, 1.4, x, h / 2 + 1, z);
-    block(rnd() < .5 ? 0x3e8f3a : 0x4fa23f, 5, 4, 5, x, h + 3, z);
+    crowns.push(block(rnd() < .5 ? 0x3e8f3a : 0x4fa23f, 5, 4, 5, x, h + 3, z));
   }
   // clubhouse and grandstand on the far bank
   block(0xe8e1d0, 22, 9, 12, -20, 5.5, -60); block(0xb5483c, 24, 2, 14, -20, 11, -60);
   block(0x3d6fa3, 5, 4, 0.4, -20, 4, -53.8);
   for (let r = 0; r < 4; r++) block(0x9aa3b5, 40, 1.4, 3, 40, 1.2 + r * 1.4, -52 - r * 3);
-  for (let i = 0; i < 26; i++) block([0xe0875a, 0x3fbf9b, 0xd94f4f, 0x4f7bd9, 0xf1c75b][i % 5], 1, 1.6, 1, 22 + i * 1.4, 3 + (i % 4) * 1.4, -52 - (i % 4) * 3);
+  const spectators = [];
+  for (let i = 0; i < 26; i++) {
+    const s = block([0xe0875a, 0x3fbf9b, 0xd94f4f, 0x4f7bd9, 0xf1c75b][i % 5], 1, 1.6, 1, 22 + i * 1.4, 3 + (i % 4) * 1.4, -52 - (i % 4) * 3);
+    s.userData.baseY = s.position.y; spectators.push(s);
+  }
   // lane buoys, start and finish towers
   for (let l = 0; l <= LANES; l++) for (let x = X0; x <= X0 + LENGTH; x += 10)
     block(x === X0 + LENGTH ? 0xd33333 : 0xf1c75b, .8, .8, .8, x, .2, laneZ(l) - LANE / 2);
@@ -326,6 +345,130 @@ const scene3 = (() => {
     x.fillStyle = "#fff"; x.font = "bold 44px Segoe UI, sans-serif"; x.textBaseline = "middle"; x.fillText(text.slice(0, 20), 28, 50);
     const s = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), depthTest: false}));
     s.scale.set(13, 2.45, 1); return s;
+  }
+  const monthOf = iso => iso ? parseInt(iso.slice(5, 7), 10) : 7;
+  const season = {name: "", snow: false};
+  function applySeason(month) {
+    const winter = month === 12 || month <= 2, autumn = month >= 9 && month <= 11;
+    const name = winter ? "winter" : autumn ? "autumn" : month >= 6 && month <= 8 ? "summer" : "spring";
+    if (name === season.name) return;
+    season.name = name; season.snow = winter;
+    const leaves = autumn ? [0xd9731f, 0xc9a227, 0xa8452a, 0xe0a52b] : [0x3e8f3a, 0x4fa23f];
+    crowns.forEach((c, i) => c.material.color.setHex(winter ? 0xdfe9ef : leaves[i % leaves.length]));
+    grass.forEach(g => g.material.color.setHex(winter ? 0xeef4f7 : 0x5fa84a));
+    sand.forEach(s => s.material.color.setHex(winter ? 0xdcdcd6 : 0xc9b27a));
+    scene.background.setHex(winter ? 0xbcd6e4 : 0x8ccbf0); scene.fog.color.setHex(winter ? 0xbcd6e4 : 0x8ccbf0);
+  }
+  const weather = {rain: false, wx: 0, wz: 0, chop: .18, label: "flat calm"};
+  function readWeather(cond) {
+    const s = {"flat calm": 0, "tailwind": 1.5, "headwind": 2.5, "crosswind and chop": 2}[cond] ?? 0;
+    weather.label = cond || "flat calm";
+    weather.wx = cond === "headwind" ? -s : cond === "tailwind" ? s : 0;
+    weather.wz = cond === "crosswind and chop" ? s : 0;
+    weather.rain = s >= 2;
+    weather.chop = .18 + s * .07;
+  }
+  const flakeMat = new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: .85});
+  const flakes = [];
+  for (let i = 0; i < 160; i++) {
+    const m = new THREE.Mesh(cube, flakeMat); m.scale.set(.35, .35, .35); m.visible = false; scene.add(m);
+    flakes.push({m, life: 0, vx: 0, vy: 0, vz: 0});
+  }
+  function spawnFlake(f, top) {
+    f.m.position.set(-150 + Math.random() * 300, top ? 30 + Math.random() * 40 : Math.random() * 40, -60 + Math.random() * 120);
+    f.m.visible = true; f.life = 1;
+  }
+  function tickFlakes(dt) {
+    const snowing = season.snow, raining = weather.rain && !snowing;
+    for (const f of flakes) {
+      if (!snowing && !raining) { f.m.visible = false; continue; }
+      if (!f.m.visible) spawnFlake(f, true);
+      const fall = raining ? 38 : 3.2, drift = raining ? 0 : .8;
+      f.m.position.x += (raining ? -weather.wx * 2 : drift) * dt * 3;
+      f.m.position.z += (raining ? -weather.wz * 2 : drift * .4) * dt * 3;
+      f.m.position.y -= fall * dt;
+      f.m.scale.setScalar(raining ? .18 : .35);
+      if (f.m.position.y < 0) spawnFlake(f, true);
+    }
+  }
+  const clouds = [];
+  for (let c = 0; c < 6; c++) {
+    const g = new THREE.Group(); const n = 3 + (c % 3);
+    for (let k = 0; k < n; k++) block(0xffffff, 6 + (k % 2) * 3, 3, 5 + (k % 3), (k - n / 2) * 5, (k % 2), (c % 2) * 3, g);
+    g.position.set(-180 + c * 60, 62 + (c % 3) * 4, (c % 2 ? -30 : 20)); scene.add(g); clouds.push({g, v: 1.2 + (c % 3) * .5});
+  }
+  const ducks = [];
+  for (let i = 0; i < 5; i++) {
+    const g = new THREE.Group(), c = [0xffd600, 0xffc107, 0xffe000, 0xffca28, 0xffd740][i];
+    block(c, 2, 1, 1.5, 0, 0, 0, g); block(c, 1, .8, 1.1, .65, .65, 0, g); block(0xff6d00, .3, .3, .9, 1.2, .65, 0, g);
+    g.position.set(X0 + 25 + i * 35, 0, -12 + i * 6); scene.add(g);
+    ducks.push({g, bx: X0 + 25 + i * 35, bz: -12 + i * 6, phase: i * 1.3});
+  }
+  function tickDucks(clock) {
+    for (const d of ducks) {
+      const t = clock * .8 + d.phase;
+      d.g.position.set(d.bx + Math.sin(t) * 2, Math.sin(clock * 3 + d.phase) * .1, d.bz + Math.cos(t) * 1.5);
+      d.g.rotation.y = Math.sin(t) * .25; d.g.rotation.z = Math.sin(clock * 2 + d.phase) * .08;
+    }
+  }
+  const wakeMat = new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: .55});
+  const wakes = [];
+  for (let i = 0; i < 180; i++) { const m = new THREE.Mesh(cube, wakeMat); m.visible = false; scene.add(m); wakes.push({m, life: 0}); }
+  let wakeClock = 0, wakeIdx = 0;
+  function emitWakes(dt) {
+    wakeClock += dt;
+    for (const w of wakes) if (w.life > 0) { w.life -= dt; w.m.scale.set(1.2, .08, 1.2 + (1 - w.life) * 1.6); w.m.visible = w.life > 0; }
+    if (wakeClock < .18) return; wakeClock = 0;
+    for (const b of boats) {
+      if (b.g.position.x <= X0 + 0.5) continue;
+      const w = wakes[wakeIdx++ % wakes.length]; w.life = 1.6;
+      w.m.position.set(b.g.position.x - 4, -.05, b.g.position.z); w.m.visible = true;
+    }
+  }
+  const confetti = [];
+  function spawnConfetti(winnerColor) {
+    for (let i = 0; i < 50; i++) {
+      const m = new THREE.Mesh(cube, mat(winnerColor));
+      m.scale.setScalar(.35);
+      m.position.set(X0 + LENGTH + (Math.random() - .5) * 8, 15 + Math.random() * 5, (Math.random() - .5) * 12);
+      scene.add(m);
+      confetti.push({m, vx: (Math.random() - .5) * 12, vy: 6 + Math.random() * 8, vz: (Math.random() - .5) * 12,
+                     rx: (Math.random() - .5) * 8, ry: (Math.random() - .5) * 8, rz: (Math.random() - .5) * 8});
+    }
+  }
+  function tickConfetti(dt) {
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const p = confetti[i];
+      p.vy -= 4 * dt; p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt;
+      p.m.rotation.x += p.rx * dt; p.m.rotation.y += p.ry * dt; p.m.rotation.z += p.rz * dt;
+      if (p.m.position.y < -2.2) { scene.remove(p.m); confetti.splice(i, 1); }
+    }
+  }
+  const flags = [];
+  for (const z of [-40, 40]) {
+    const pole = new THREE.Group(); pole.position.set(X0 + LENGTH, 9, z); scene.add(pole);
+    block(0xffffff, 6, 2.6, .2, 3, 0, 0, pole); flags.push(pole);
+  }
+  let shore = null;
+  function buildShore() {
+    if (shore) { scene.remove(shore); shore.traverse(o => { if (o.material) o.material.dispose(); }); }
+    shore = new THREE.Group(); const colors = clubColors();
+    [...state.standings].sort((a, b) => a.club.localeCompare(b.club)).slice(0, 8).forEach((r, i) => {
+      const x = -90 + i * 24;
+      block(r.money < 0 ? 0x39434a : 0x8b5a35, 8, 4, 5, x, 3, 50, shore);
+      block(colors[r.club], 9, .6, 6, x, 5.3, 50, shore);
+      for (let j = 0; j < Math.min(5, r.titles || 0); j++) block(0xffd700, .6, .6, .6, x - 3 + j * 1.3, 6, 47.5, shore);
+      const medals = Math.min(8, Math.floor((r.medals || []).reduce((a, b) => a + b, 0) / 3));
+      for (let j = 0; j < medals; j++) block(0xc9d1de, .45, .45, .45, x - 3 + j * .9, 3, 47.3, shore);
+    });
+    block(0x8b5a35, 16, .6, 6, -80, .2, -40, shore);
+    let k = 0;
+    for (const [id, tag] of AIS.map(a => [a, AI_COLOR[a]]))
+      for (let i = 0; i < Math.min(8, (state.coaches[id] || {}).out || 0); i++, k++) {
+        const x = -86 + (k % 8) * 1.7, z = -41 + Math.floor(k / 8) * 2.2;
+        block(tag, 1.1, .15, 1.1, x, .6, z, shore); block(0xff0000, .3, .15, .9, x, .75, z, shore); block(0xff0000, .9, .15, .3, x, .76, z, shore);
+      }
+    scene.add(shore);
   }
   let boats = [], mode = "idle", race = null, raceQueue = [], lastMeetKey = null, clock = 0;
   function clear() { for (const b of boats) scene.remove(b.g); boats = []; }
@@ -366,6 +509,7 @@ const scene3 = (() => {
   }
   function showResult() {
     sound.roar(); sound.bell(); sound.clap();
+    spawnConfetti(clubColors()[race.m.finals[race.event][0].club] || 0xf1c75b);
     voice.race(race.event, "result");
     const r = $("result"); r.replaceChildren(); r.style.display = "block";
     const colors = clubColors(); const medal = ["#f1c75b", "#c9d1de", "#d08a54"];
@@ -392,10 +536,13 @@ const scene3 = (() => {
     // water bob
     for (let i = 0; i < tiles.length; i += 1) {
       if ((i + Math.floor(clock * 6)) % 7) continue;
-      dummy.position.set(tiles[i][0], -0.6 + Math.sin(clock * 1.7 + tiles[i][0] * .21 + tiles[i][1] * .37) * .18, tiles[i][1]);
+      dummy.position.set(tiles[i][0], -0.6 + Math.sin(clock * 1.7 + tiles[i][0] * .21 + tiles[i][1] * .37) * weather.chop, tiles[i][1]);
       dummy.scale.set(TS, 1, TS); dummy.updateMatrix(); water.setMatrixAt(i, dummy.matrix);
     }
     water.instanceMatrix.needsUpdate = true;
+    for (const c of clouds) { c.g.position.x += c.v * dt; if (c.g.position.x > 190) c.g.position.x = -190; }
+    tickFlakes(dt); emitWakes(dt); tickConfetti(dt); tickDucks(clock);
+    flags.forEach((p, i) => { p.rotation.y = Math.atan2(-weather.wz, weather.wx || .001) + Math.sin(clock * 5 + i) * .12; });
     if (mode === "race" && race) {
       const t = now - race.start; let lead = X0, allDone = true;
       for (const b of boats) {
@@ -407,7 +554,11 @@ const scene3 = (() => {
       }
       $("clock").textContent = (Math.min(t, race.best * race.scale * 1.15) / race.scale).toFixed(1) + " s";
       if (!allDone && now - (race.splash || 0) > 0.28) { race.splash = now; sound.splash(); }
-      camera.position.lerp(new THREE.Vector3(lead - 30, 46, 40), .05); camera.lookAt(lead - 2, 0, 0);
+      const finishView = (lead - X0) / LENGTH > .8;
+      camera.position.lerp(finishView ? new THREE.Vector3(X0 + LENGTH + 18, 9, 14) : new THREE.Vector3(lead - 30, 46, 40), .05);
+      camera.lookAt(finishView ? X0 + LENGTH - 30 : lead - 2, 0, 0);
+      const prog = Math.min(1, t / Math.max(...boats.map(b => b.dur)));
+      spectators.forEach(s => { s.position.y = s.userData.baseY + (prog > .7 ? Math.abs(Math.sin(clock * 6 + s.userData.baseY)) * 2.5 : 0); });
       if (allDone && !race.shown) { race.shown = now; showResult(); }
       if (race.shown && now - race.shown > 6) nextRace();
     } else {
@@ -423,7 +574,12 @@ const scene3 = (() => {
     if (mode === "race") modeStart = now;
     renderer.render(scene, camera); requestAnimationFrame(frame);
   }
-  return {start() { setupTraining(); frame(); }, onState(changedMeet) { if (changedMeet) nextRace(); else if (mode === "training") setupTraining(); }};
+  return {start() { setupTraining(); frame(); }, onState(changedMeet) {
+    applySeason(monthOf(state.date));
+    buildShore();
+    if (state.last_meet) readWeather(state.last_meet.conditions);
+    if (changedMeet) nextRace(); else if (mode === "training") setupTraining();
+  }};
 })();
 
 // ------------------------------------------------------------------ panels
@@ -432,7 +588,8 @@ function coachCard(cid) {
   const c = state.coaches[cid] || {}; const row = state.standings.find(r => r.id === cid) || {};
   const place = state.standings.findIndex(r => r.id === cid) + 1;
   const head = el("div", null, "head"); const figs = el("div", null, "figs");
-  figs.append(el("b", ord(place)), el("span", ` · ${row.points} pts · ${(row.medals || []).reduce((a, b) => a + b, 0)} medals · ${c.hours ?? "-"} h`));
+  if (!row.club) figs.append(el("span", "Joins when the league restarts"));
+  else figs.append(el("b", ord(place)), el("span", ` · ${row.points} pts · ${(row.medals || []).reduce((a, b) => a + b, 0)} medals · ${c.hours ?? "-"} h`));
   head.append(el("div", COACH[cid], "who"), el("div", c.club, "club"), figs);
   box.append(head);
   box.append(el("div", c.reasoning || "Waiting for the first week's plan.", "quote"));
@@ -466,18 +623,213 @@ function chart() {
 }
 function ticker() {
   const items = [];
-  for (const cid of ["claude", "codex"]) for (const n of (state.coaches[cid] || {}).news || []) items.push(`${COACH[cid]}: ${n}`);
+  for (const cid of AIS) for (const n of (state.coaches[cid] || {}).news || []) items.push(`${COACH[cid]}: ${n}`);
   for (const r of state.rivals || []) items.push(`${r.club} (learning AI): ${r.text}`);
   for (const ch of state.champions || []) items.push(`Season ${ch.season} champions: ${ch.club} (${ch.points} pts)`);
   $("ticktext").textContent = items.length ? items.join("     •     ") :
-    "Welcome to the AI Kayak League: Claude and Codex coach rival kayak clubs against six learning AIs, one week at a time.";
+    "Welcome to the AI Kayak League: Claude, Codex and Gemini coach rival kayak clubs against five learning AIs, one week at a time.";
 }
+function nowPanel() {
+  const ranked = state.standings, lead = ranked[0], second = ranked[1];
+  const pos = id => { const i = ranked.findIndex(r => r.id === id); return i < 0 ? "-" : ord(i + 1); };
+  const next = state.next_meet ? `${state.next_meet.name} in ${state.next_meet.weeks_away} week${state.next_meet.weeks_away === 1 ? "" : "s"}` : "no race scheduled";
+  const gap = lead && second ? ` by ${lead.points - second.points} pts` : "";
+  const extras = [rivalry(), mover(), records(), controversy(), upset(), leadChanges(), h2h()].filter(Boolean);
+  const lines = [el("div", lead && lead.points > (second ? second.points : 0) ? `Leader: ${lead.club}${gap}` : "The league is level at the top"),
+    el("div", `${AIS.map(a => `${COACH[a]} ${pos(a)}`).join(" · ")} · Next: ${next}`)];
+  if (extras.length) lines.push(el("div", extras[panelTurn % extras.length]));
+  $("nowpanel").replaceChildren(...lines);
+}
+function rivalry() {
+  const c = state.standings.find(r => r.id === "claude"), d = state.standings.find(r => r.id === "codex");
+  if (!c || !d || !(c.points || d.points)) return "";
+  const heat = Math.round((1 - Math.min(1, Math.abs(c.points - d.points) / 60)) * 5);
+  return `Rivalry ${"■".repeat(heat)}${"□".repeat(5 - heat)}`;
+}
+function mover() {
+  if (state.chart.weeks.length < 2) return "";
+  const gains = Object.entries(state.chart.clubs).map(([club, v]) => [club, v[v.length - 1] - (v[v.length - 2] ?? v[v.length - 1])]);
+  const [club, gain] = gains.sort((a, b) => b[1] - a[1])[0] || [];
+  return club ? `Biggest gain last week: ${club} +${gain} pts` : "";
+}
+function records() {
+  const m = state.last_meet; if (!m) return "";
+  const best = Object.entries(m.finals).flatMap(([e, lanes]) => lanes.filter(x => x.time !== null).map(x => [e, x])).sort((a, b) => a[1].time - b[1].time)[0];
+  return best ? `Record of the meet: ${eventName(best[0])} ${best[1].time.toFixed(2)} s, ${best[1].club}` : "";
+}
+function controversy() {
+  const words = /penalt|crash|protest|dispute|injur|steward/i;
+  const items = [...Object.values(state.coaches).flatMap(c => c.news || []), ...(state.rivals || []).map(r => r.text)].filter(s => words.test(s));
+  return items[0] ? `Controversy: ${items[0]}` : "";
+}
+function upset() {
+  const m = state.last_meet; if (!m) return "";
+  const rank = club => state.standings.findIndex(r => r.club === club);
+  const won = Object.entries(m.finals).map(([e, lanes]) => { const w = lanes.find(x => x.place === 1); return w ? [e, w.club, rank(w.club)] : null; })
+    .filter(x => x && x[2] >= 0).sort((a, b) => b[2] - a[2])[0];
+  return won && won[2] >= 3 ? `Upset: ${won[1]} (${ord(won[2] + 1)} in the table) won ${eventName(won[0])}` : "";
+}
+function leadChanges() {
+  const series = state.chart.clubs, names = Object.keys(series), n = state.chart.weeks.length;
+  if (n < 2) return "";
+  let changes = 0, prev = null;
+  for (let i = 0; i < n; i++) {
+    let top = null, best = -Infinity;
+    for (const k of names) if (series[k][i] > best) { best = series[k][i]; top = k; }
+    if (prev !== null && top !== prev) changes++;
+    prev = top;
+  }
+  return `Lead changes in the last ${n} weeks: ${changes}`;
+}
+function h2h() {
+  const m = state.last_meet, a = state.standings.find(r => r.id === "claude"), b = state.standings.find(r => r.id === "codex");
+  if (!m || !a || !b) return "";
+  let wa = 0, wb = 0;
+  for (const lanes of Object.values(m.finals)) {
+    const pa = lanes.find(x => x.club === a.club), pb = lanes.find(x => x.club === b.club);
+    if (pa && pb) pa.place < pb.place ? wa++ : wb++;
+  }
+  return wa + wb ? `Head to head this meet: ${a.club} ${wa}-${wb} ${b.club}` : "";
+}
+// ------------------------------------------------------------------ pop-up cards
+let panelTurn = 0, cardTurn = 0, memory = {match: null, meets: [], promise: null};
+try { memory = JSON.parse(localStorage.getItem("league_memory")) || memory; } catch (e) {}
+function remember(previous) {
+  if (memory.match !== state.match) memory = {match: state.match, meets: [], promise: null};
+  const m = state.last_meet; if (!m) return;
+  const key = `${m.season}-${m.week}`; if (memory.meets.some(x => x.key === key)) return;
+  // what each coach said before this result, if this page saw it
+  memory.promise = previous && previous.match === state.match ? {key, said: Object.fromEntries(Object.entries(previous.coaches).map(([id, c]) => [id, c.press || ""]))} : null;
+  memory.meets.push({key, season: m.season, finals: m.finals});
+  memory.meets = memory.meets.slice(-60);
+  try { localStorage.setItem("league_memory", JSON.stringify(memory)); } catch (e) {}
+}
+function bestFinal(club) {
+  if (!state.last_meet) return null;
+  return Object.entries(state.last_meet.finals).flatMap(([e, lanes]) => lanes.filter(x => x.club === club && x.time !== null).map(x => [e, x.place]))
+    .sort((a, b) => a[1] - b[1])[0] || null;
+}
+function milestoneCard() {
+  const t = state.standings, lines = [];
+  for (const id of AIS) {
+    const i = t.findIndex(r => r.id === id);
+    if (i > 0 && t[i - 1].points > t[i].points) lines.push(`${COACH[id]} needs ${t[i - 1].points - t[i].points + 1} pts to pass ${t[i - 1].club}`);
+  }
+  return lines.length ? ["Next milestone", ...lines] : null;
+}
+function showdownCard() {
+  if (!state.next_meet || state.next_meet.weeks_away > 4) return null;
+  const said = AIS.filter(id => (state.coaches[id] || {}).press).map(id => `${COACH[id]}: "${state.coaches[id].press}"`);
+  return said.length ? [`Dockside showdown: ${state.next_meet.name}`, ...said] : null;
+}
+function receiptsCard() {
+  if (!memory.promise) return null;
+  const lines = [];
+  for (const id of AIS) {
+    const said = memory.promise.said[id], best = bestFinal((state.coaches[id] || {}).club);
+    if (said && best) lines.push(`${COACH[id]} said "${said}" · best final: ${ord(best[1])}, ${eventName(best[0])}`);
+  }
+  return lines.length ? ["Receipts", ...lines] : null;
+}
+function recordsCard() {
+  const best = {};
+  for (const m of memory.meets) for (const [e, lanes] of Object.entries(m.finals))
+    for (const x of lanes) if (x.time !== null && (!best[e] || x.time < best[e].time)) best[e] = {time: x.time, club: x.club, season: m.season};
+  const rows = Object.entries(best).slice(cardTurn % 3 * 4).slice(0, 4);
+  return rows.length ? ["Fastest finals seen", ...rows.map(([e, r]) => `${eventName(e)}: ${r.time.toFixed(2)} s, ${r.club} (S${r.season})`)] : null;
+}
+function questionCard() {
+  const t = state.standings, i = t.findIndex((r, n) => n > 0 && r.coach && t[n - 1].points > r.points);
+  const key = state.last_meet ? `${state.last_meet.season}-${state.last_meet.week}` : "none";
+  let q = memory.question;
+  if (q && q.match === state.match && q.meet !== key) {
+    const a = t.find(r => r.club === q.chaser), b = t.find(r => r.club === q.target);
+    if (a && b) return ["Question answered", `Asked in week ${q.week}: could ${q.chaser} close a ${q.gap}-point gap to ${q.target}?`,
+      a.points >= b.points ? "Yes, the gap is gone." : `Not yet: the gap is now ${b.points - a.points} points.`];
+    q = null;
+  }
+  if (!q || q.match !== state.match) {
+    if (i < 0) return null;
+    q = memory.question = {match: state.match, meet: key, week: state.week, chaser: t[i].club, target: t[i - 1].club, gap: t[i - 1].points - t[i].points};
+  }
+  return ["Open question", `Can ${q.chaser} close its ${q.gap}-point gap to ${q.target} at the next meet?`, "Still open"];
+}
+function deskCard() {
+  if (!status || status.state !== "waiting") return null;
+  const id = AIS[cardTurn % AIS.length], c = state.coaches[id] || {};
+  const lines = [c.dilemma ? `Dilemma: ${c.dilemma.text} They chose: ${c.dilemma.choice}` : "",
+    c.hours != null ? `Training: ${c.hours} h, ${c.out || 0} athletes out` : "", ...(c.news || []).slice(0, 2)].filter(Boolean);
+  return lines.length ? [`${COACH[id]}'s desk · last played week`, ...lines] : null;
+}
+function shakeupCard() {
+  const sum = a => (a || []).reduce((x, y) => x + y, 0);
+  const cats = [["Titles", r => r.titles], ["Medals", r => sum(r.medals)], ["Money", r => r.money], ["Reputation", r => r.reputation]];
+  const [name, value] = cats[cardTurn % cats.length];
+  const top = [...state.standings].sort((a, b) => value(b) - value(a)).slice(0, 3);
+  return top.length > 1 && value(top[0]) !== value(top[1]) ? [`Who leads on ${name.toLowerCase()}?`, ...top.map((r, i) => `${i + 1}. ${r.club}: ${value(r)}`)] : null;
+}
+// the points race, replayed as moving bars (adapted from ChatGPT's code)
+function drawTimelapse(ctx, width, height, chart, colors, t) {
+  ctx.clearRect(0, 0, width, height);
+  const names = Object.keys(chart.clubs), count = chart.weeks.length;
+  if (!names.length || count < 2) return;
+  const at = Math.max(0, Math.min(1, t)) * (count - 1), i = Math.floor(at), blend = at - i;
+  const rows = names.map(name => { const v = chart.clubs[name], a = v[i] || 0; return {name, value: a + ((v[i + 1] ?? a) - a) * blend}; })
+    .sort((a, b) => b.value - a.value);
+  const max = Math.max(1, ...rows.map(r => r.value)), row = (height - 36) / rows.length;
+  ctx.font = "bold 18px Segoe UI, sans-serif"; ctx.fillStyle = "#f1c75b"; ctx.fillText(`The story so far · ${chart.weeks[i]}`, 12, 24);
+  rows.forEach((r, n) => {
+    const y = 36 + n * row, w = r.value / max * (width - 340);
+    ctx.fillStyle = colors[r.name]; ctx.fillRect(250, y + 4, w, row - 8);
+    ctx.fillStyle = "#fff"; ctx.fillText(r.name, 12, y + row / 2 + 6); ctx.fillText(Math.round(r.value), 258 + w, y + row / 2 + 6);
+  });
+}
+function playTimelapse() {
+  if (!state || state.chart.weeks.length < 8 || $("lanekey").style.display === "block") return;
+  const canvas = $("lapse"), ctx = canvas.getContext("2d"), start = performance.now();
+  const colors = Object.fromEntries(Object.entries(clubColors()).map(([k, v]) => [k, hex(v)]));
+  canvas.style.display = "block"; $("card").style.display = "none";
+  (function step() {
+    const t = (performance.now() - start) / 25000;
+    if (t > 1.15 || $("lanekey").style.display === "block") { canvas.style.display = "none"; return; }
+    drawTimelapse(ctx, canvas.width, canvas.height, state.chart, colors, t);
+    requestAnimationFrame(step);
+  })();
+}
+setInterval(playTimelapse, 300000);
+// current runs of meets with a final win, and with a podium finish (rules from ChatGPT's streak board)
+function streakCard() {
+  const run = (club, limit) => {
+    let n = 0;
+    for (let i = memory.meets.length - 1; i >= 0; i--, n++)
+      if (!Object.values(memory.meets[i].finals).some(lanes => lanes.some(x => x.club === club && x.time !== null && x.place <= limit))) break;
+    return n;
+  };
+  const rows = state.standings.map(r => ({club: r.club, wins: run(r.club, 1), podiums: run(r.club, 3)}))
+    .filter(r => r.wins >= 2 || r.podiums >= 3).sort((a, b) => b.wins - a.wins || b.podiums - a.podiums).slice(0, 4);
+  const badge = n => n >= 10 ? " · LEGEND" : n >= 5 ? " · HOT" : n >= 3 ? " · ON FIRE" : "";
+  return rows.length ? ["Streaks", ...rows.map(r => `${r.club}: winning at ${r.wins} meets running, podium at ${r.podiums}${badge(r.wins)}`)] : null;
+}
+function showCard() {
+  const box = $("card");
+  if (!state || $("result").style.display === "block" || $("lapse").style.display === "block") return;
+  const cards = [receiptsCard, showdownCard, milestoneCard, recordsCard, questionCard, deskCard, shakeupCard, streakCard].map(f => f()).filter(Boolean);
+  if (!cards.length) return;
+  const [title, ...lines] = cards[cardTurn++ % cards.length];
+  if (title === "Question answered") memory.question = null;
+  try { localStorage.setItem("league_memory", JSON.stringify(memory)); } catch (e) {}
+  box.replaceChildren(el("div", title), ...lines.map(l => el("div", l)));
+  box.style.display = "block";
+  setTimeout(() => { box.style.display = "none"; }, 14000);
+}
+setInterval(showCard, 40000); setTimeout(showCard, 8000);
+setInterval(() => { panelTurn++; if (state) nowPanel(); }, 9000);
 function render(changedMeet) {
   $("when").replaceChildren(el("b", `Season ${state.season} · Week ${state.week}`), el("span", `  ${state.date} · ${state.phase}`));
   const nx = $("next"); nx.replaceChildren();
   if (state.meet_this_week) nx.append(el("span", "Race day: "), el("b", state.meet_this_week));
   else if (state.next_meet) nx.append(el("span", `${state.next_meet.name} in `), el("b", `${state.next_meet.weeks_away} week${state.next_meet.weeks_away === 1 ? "" : "s"}`));
-  coachCard("claude"); coachCard("codex"); league(); chart(); ticker();
+  AIS.forEach(coachCard); league(); chart(); ticker(); nowPanel();
   if (scene3) scene3.onState(changedMeet);
 }
 function renderStatus() {
@@ -499,8 +851,8 @@ async function poll() {
       if (!state || next.updated !== state.updated) {
         const key = m => m ? `${m.season}-${m.week}` : null;
         const changedMeet = !state || key(next.last_meet) !== key(state.last_meet);
-        if (state && next.week !== state.week) sound.chime();
-        state = next; render(changedMeet);
+        // (weekly chime removed)
+        const previous = state; state = next; remember(previous); render(changedMeet);
       }
     }
     if (st.ok) { status = await st.json(); renderStatus(); }

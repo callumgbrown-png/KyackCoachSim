@@ -326,7 +326,7 @@ class NationalSelectionTests(unittest.TestCase):
         lanes = [self.lane("claude", 24, senior - 10), self.lane("codex", 17, senior - 8),
                  self.lane("grinder", 17, senior - 5), self.lane("racer", JUNIOR_MAX_AGE + 1, senior - 4),
                  self.lane("academy", JUNIOR_MAX_AGE, junior - 1), self.lane("cautious", 16, junior - 0.5),
-                 self.lane("engineer", 16, senior - 20, reached="heat 1"),
+                 self.lane("gemini", 16, senior - 20, reached="heat 1"),
                  self.lane("balanced", 16, senior - 30, status="capsized")]
         points = {cid: c["points"] for cid, c in self.world.clubs.items()}
         places = self.select(lanes)
@@ -334,7 +334,7 @@ class NationalSelectionTests(unittest.TestCase):
         self.assertEqual([p["club_id"] for p in places["junior"]], ["grinder", "academy"])
         gained = {cid: c["points"] - points[cid] for cid, c in self.world.clubs.items()}
         self.assertEqual(gained, {"claude": 8, "codex": 8, "grinder": 5, "academy": 5, "racer": 0,
-                                  "cautious": 0, "engineer": 0, "balanced": 0})
+                                  "cautious": 0, "gemini": 0, "balanced": 0})
         self.assertEqual([x["points"] for x in lanes], [8, 8, 5, 0, 5, 0, 0, 0])
         squad = {a["id"]: a for c in self.world.clubs.values() for a in c["athletes"]}
         self.assertEqual(squad[lanes[0]["crew_ids"][0]]["national"], "senior")
@@ -893,19 +893,20 @@ class RunTests(unittest.TestCase):
         def ai_decide(kind, obs, notebook, model=None):
             with self.lock:
                 self.calls.append(kind)
-            return answers[kind]
+            return answers.get(kind, ({"reasoning": kind}, None))
         return mock.patch.object(coaches, "ai_decide", ai_decide)
 
     def test_failed_seat_is_asked_again_and_the_other_answer_kept(self):
         first = {"reasoning": "claude first", "notebook": "claude note"}
         with self.fake({"claude": (first, None), "codex": (None, "RuntimeError: boom")}):
             entry = run.play_turn(self.world, self.record, False, self.models)
-        self.assertEqual(sorted(self.calls), ["claude", "codex"])
+        self.assertEqual(sorted(self.calls), sorted(run.AI_CLUBS))
         self.assertEqual(set(entry["errors"]), {"codex"})
         self.assertNotIn("decisions", entry)
         self.assertEqual((self.world.season, self.world.turn), (1, 1))
         self.assertEqual(self.world.history, [])
-        self.assertEqual(self.record["pending"], {"season": 1, "turn": 1, "decisions": {"claude": first}})
+        self.assertEqual(self.record["pending"], {"season": 1, "turn": 1,
+                                                  "decisions": {"claude": first, "gemini": {"reasoning": "gemini"}}})
         self.assertEqual(self.record["notebooks"]["claude"], "")
         # Saved and resumed: only the failed seat is asked, and the kept answer is used.
         self.record = json.loads(json.dumps(self.record))
@@ -922,9 +923,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.record["notebooks"]["claude"], "claude note")
 
     def test_both_seats_failing_keeps_nothing(self):
-        with self.fake({"claude": (None, "x"), "codex": (None, "y")}):
+        with self.fake({"claude": (None, "x"), "codex": (None, "y"), "gemini": (None, "z")}):
             entry = run.play_turn(self.world, self.record, False, self.models)
-        self.assertEqual(set(entry["errors"]), {"claude", "codex"})
+        self.assertEqual(set(entry["errors"]), set(run.AI_CLUBS))
         self.assertEqual(self.record["pending"]["decisions"], {})
         self.assertEqual(self.world.turn, 1)
 
@@ -932,15 +933,15 @@ class RunTests(unittest.TestCase):
         self.record["pending"] = {"season": 1, "turn": 5, "decisions": {"claude": {"reasoning": "old"}}}
         with self.fake({"claude": ({"reasoning": "new"}, None), "codex": ({"reasoning": "c"}, None)}):
             entry = run.play_turn(self.world, self.record, False, self.models)
-        self.assertEqual(sorted(self.calls), ["claude", "codex"])
+        self.assertEqual(sorted(self.calls), sorted(run.AI_CLUBS))
         self.assertEqual(entry["decisions"]["claude"], {"reasoning": "new"})
 
     def test_neutral_ai_club_names(self):
         names = list(run.AI_CLUBS.values())
-        bot_names = [p["name"] for p in bots.PERSONALITIES.values()]
+        bot_names = [p["name"] for p in run.RIVALS.values()]
         self.assertEqual(len(set(names + bot_names)), len(names + bot_names))
         for name in names:
-            self.assertIsNone(re.search(r"claude|codex|anthropic|openai|gpt|\bai\b|robot|bot\b", name, re.I), name)
+            self.assertIsNone(re.search(r"claude|codex|gemini|google|anthropic|openai|gpt|\bai\b|robot|bot\b", name, re.I), name)
 
 
 class TrimpTests(unittest.TestCase):
@@ -1506,7 +1507,7 @@ class CustomDecisionReplayTests(unittest.TestCase):
         record = {"seed": 31, "seasons": 2, "log": []}
         rng = random.Random(5)
         while not world.finished:
-            decisions = {cid: run.bot_decide(world, world.observation(cid), cid) for cid in bots.PERSONALITIES}
+            decisions = {cid: run.bot_decide(world, world.observation(cid), cid) for cid in run.RIVALS}
             ai = {}
             for cid in run.AI_CLUBS:
                 base = bots.decide(world.observation(cid), "balanced")
@@ -1781,7 +1782,7 @@ class LearningBotTests(unittest.TestCase):
         cls.world, cls.record = play(12, 2)
 
     def test_every_rival_learns_and_tells_its_story(self):
-        for cid in bots.PERSONALITIES:
+        for cid in run.RIVALS:
             m = self.world.bot_memory[cid]
             tried = m["volume"]["stats"]
             self.assertGreaterEqual(len(tried), 2, cid)               # it explored more than one volume
@@ -1790,7 +1791,7 @@ class LearningBotTests(unittest.TestCase):
             self.assertTrue(m["story"], cid)
 
     def test_rivals_make_mistakes(self):
-        stories = [t for cid in bots.PERSONALITIES for _, _, t in self.world.bot_memory[cid]["story"]]
+        stories = [t for cid in run.RIVALS for _, _, t in self.world.bot_memory[cid]["story"]]
         self.assertTrue(any("forgot the easy week" in t for t in stories))
         self.assertTrue(any("at random" in t or "exploring" in t for t in stories))
 
@@ -1840,7 +1841,7 @@ class WeeklyReportTests(unittest.TestCase):
         while not world.finished:
             entry = run.play_turn(world, record, True, {})
             texts.append(reports.week_report(world, entry, run.AI_CLUBS))
-            self.assertEqual(len(reports.console_lines(world, entry, run.AI_CLUBS)), 2)
+            self.assertEqual(len(reports.console_lines(world, entry, run.AI_CLUBS)), len(run.AI_CLUBS))
         self.assertEqual(len(texts), 52)
         for text in texts:
             for name in run.AI_CLUBS.values():
@@ -1881,7 +1882,8 @@ class JointPlaceTests(unittest.TestCase):
 
 class ModelPinningTests(unittest.TestCase):
     def test_defaults_are_exact_models(self):
-        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
+        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna",
+                                              "gemini": "gemini-3.5-flash-lite"})
 
     def test_change_on_resume_is_logged(self):
         record = {"models": {"claude": None, "codex": None}}
@@ -1903,6 +1905,6 @@ class ModelPinningTests(unittest.TestCase):
             entry = run.play_turn(world, record, False, {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
         finally:
             coaches.ai_decide = original
-        self.assertEqual(entry["models"], {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"})
+        self.assertEqual(entry["models"], {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna", "gemini": None})
         import reports
         self.assertIn("Kingfisher Paddlers = gpt-6-luna", reports.week_report(world, entry, run.AI_CLUBS))

@@ -1,9 +1,12 @@
-"""The two AI coaches. Both receive the identical prompt; only the command line differs.
+"""The AI coaches. All receive the identical prompt; only the command line differs.
 
 Each call is stateless. A coach's only memory is the notebook it writes for itself.
 Each runs in an empty folder with tools switched off, a configuration meant to stop it reading the
 referee's code (not a proven sandbox).
 """
+import urllib.request
+import urllib.error
+import os
 import json
 import math
 import shutil
@@ -285,7 +288,31 @@ def ask_codex(prompt, model=None):
         return out.read_text(encoding="utf-8")
 
 
-AI = {"claude": ask_claude, "codex": ask_codex}
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+
+
+def ask_gemini(prompt, model=None):
+    """A plain text request: no tools are offered, so the coach can reach no files, web or apps.
+    The key comes from the environment and travels only in a header, never in the URL or a log."""
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+    body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}
+    request = urllib.request.Request(GEMINI_URL.format(model or "gemini-flash-lite-latest"),
+                                     data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            reply = json.load(response)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:800]}") from None
+    try:
+        return "".join(p.get("text", "") for p in reply["candidates"][0]["content"]["parts"])
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError("Gemini gave no text: " + json.dumps(reply)[:500]) from None
+
+
+AI = {"claude": ask_claude, "codex": ask_codex, "gemini": ask_gemini}
 
 
 def ai_decide(kind, obs, notebook, model=None):
