@@ -1,6 +1,7 @@
 # physiology.py: physiological race-time model
 
-Phase 2, item B of [realism-plan.md](realism-plan.md). **Standalone: not wired into `engine.py` yet.**
+Phase 2, item B of [realism-plan.md](realism-plan.md). **Wired into `engine.py`**: `World._round` times every race with
+`race_time` (see [engine.md](engine.md)).
 Run `python3 physiology.py` to refit and print everything below; `python3 -m unittest -q test_physiology`.
 
 ## Model

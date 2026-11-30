@@ -7,7 +7,7 @@ for `run.py`, the coaches and the bots. Line references are `file.py:<line>`.
 
 > **Report files contain information the coaches must not see. Never show a report (or the `runs/`
 > folder) to an AI coach.** The page embeds the match seed, every club's money and medals week by week,
-> every crew in every race round, and both AI clubs' squads (exact skills, heart rates, injuries), weekly
+> every crew in every race round, and both AI clubs' squads (hidden capacities, true fatigue, heart rates, injuries), weekly
 > plans, workout libraries, news and reasoning. The JSON record in `runs/` also holds both coaches' full
 > decisions, including their private notebooks.
 
@@ -16,7 +16,7 @@ for `run.py`, the coaches and the bots. Line references are `file.py:<line>`.
 One public function, `write_report(world, record, ai_clubs, path)`; helpers `_finite`, `_round` and
 `_compact_log`; constants `PAGE` (a complete HTML page with inline CSS and JavaScript, `viewer.py:7-181`),
 `ATH_COLS` (`viewer.py:184`) and `SQUAD_KEYS` (`viewer.py:186`). It imports `json`, `math` and, from
-`engine`, `CALENDAR`, `JUNIOR_MAX_AGE`, `NATIONAL_PLACES`, `SEASON_START`, `SKILLS` and `STANDARD`. The page
+`engine`, `CALENDAR`, `JUNIOR_MAX_AGE`, `NATIONAL_PLACES`, `STANDARD` and `week_info`. The page
 loads nothing external.
 
 ### Who calls it
@@ -33,7 +33,7 @@ The file is written with `Path.write_text(..., encoding="utf-8")`, not atomicall
 | Name | Value | Used for |
 |---|---|---|
 | `ATH_COLS` | `id, name, gender, source, week, load, trimp_by_day, weekly_trimp, minutes, missed, ratio, monotony, ctl, atl, tsb, fatigue` | column order of the stored training rows; the page unpacks them |
-| `SQUAD_KEYS` | `name, gender, age, sprint, endurance, technique, strength, fatigue, max_hr, rest_hr, injured, injury, national` | fields kept for "Current AI squads" (no `potential`, `fragility`, `weeks` or `load_log`) |
+| `SQUAD_KEYS` | `name, gender, age, cp, wprime, fmax, eff, mass_kg, fatigue, max_hr, rest_hr, injured, injury, national` (the old skills are gone) | fields kept for "Current AI squads" (no `potential`, `fragility`, `weeks` or `load_log`) |
 
 ### `_compact_log(log, ai_clubs)` (`viewer.py:204-227`)
 
@@ -123,6 +123,8 @@ Run from the project folder:
 python -m unittest -q test_sim
 ```
 
+Note: `test_sim.py` is being updated for the stage 1 engine; this section describes the earlier version.
+
 Result on 2026-11-30: `Ran 105 tests in 16.165s` — `OK`. No test calls the `claude` or `codex` CLIs, and no
 test writes to `runs/` (`ReportTests` writes into a temporary folder).
 
@@ -192,3 +194,5 @@ test writes to `runs/` (`ReportTests` writes into a temporary folder).
     athlete did not fall ill, and `test_injured_this_week_cannot_race` can skip itself.
 12. **`test_prompt_stays_short` has little margin**: seed 11 peaks at 19,964 characters against 20,000, and
     other seeds go over (ai-and-bots.md quirk 10).
+13. **Efficiency and mass are shown as whole numbers.** `_round` turns every float in the squad data into an
+    integer before the page formats it, so `eff` (0.85-0.975) shows as 1.000 and `mass_kg` loses its decimal.

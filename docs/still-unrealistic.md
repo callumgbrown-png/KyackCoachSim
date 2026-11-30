@@ -2,29 +2,45 @@
 
 The written list required by "done means" in [realism-plan.md](realism-plan.md). It covers section 5
 of the plan, everything the module agents flagged in their docs, and the areas in `REALISM_PROMPT.md`
-that nobody has built. Written on 30 Nov 2026 for branch `realism`, before integration: the modules
-listed are standalone, so until they are wired in, the engine still shows exact skills and uses the old
-skill-based race formula.
+that nobody has built. Written on 30 Nov 2026 for branch `realism` and updated after the stage 1
+integration: items A-E (measurement, physiology, adaptation, health, life) are now wired into the engine,
+so coaches see measurements only and races use the physiological model. Item F (`competition.py`) is not
+wired in yet.
 
 Each item says what is wrong now and what data would fix it. "Available" means the data exist and only
 need work. "Needs collecting" means no published source was found.
 
-## Integration problems (fix before or during wiring)
+## Integration problems
 
-These are inconsistencies between the modules, not gaps in the evidence.
+These are inconsistencies between the modules, not gaps in the evidence. Stage 1 fixed some of them; the
+rows say which.
 
 | Problem | Now | Fix |
 |---|---|---|
-| Three week-1 rules | `engine.py`: first Monday of October (5 Oct 2026). `life.py`: Monday of the week holding 1 October (28 Sep 2026). `competition.py`: Monday of the week whose Thursday is in October (28 Sep 2026, but 4 Oct 2027). Exam weeks and meets would land in different weeks | Pick one rule (the ISO-style rule in `competition.py` matches the race dates it was tested on) and use it in all three |
-| Three training-phase mappings | `engine.py` by week number; `competition.PHASE_BY_MONTH` (old engine months); `health.PHASE_BY_MONTH` (Matzka-style periods) | One phase source. Phases matter less once `adaptation.py` removes `PHASE_GAIN` |
-| Starting load | `START_LOAD` 100 (engine), 140 (adaptation), 55 (monitoring) TRIMP/day | One value, or start every athlete at equilibrium with their habitual week |
-| Starting capacities vs ceilings | `athletes.py` draws capacities from the lab norms; `adaptation.py` sets ceilings and floors around them, so athletes do not start at equilibrium. The sRPE-vs-performance correlation drops from about 0.5 to 0.2-0.35 with the real adaptation model | Start from `adaptation.initial_capacities` at each athlete's habitual dose, or warm up a few seasons before week 1 |
+| Week-1 rules | Partly fixed: the engine passes its own start (first Monday of October, 5 Oct 2026) to `life.py` for exams and winter. `life.py`'s own default (Monday of the week holding 1 October) and `competition.py` (Monday of the week whose Thursday is in October) still differ | Pick one rule when `competition.py` is wired in |
+| Three training-phase mappings | `engine.py` by week number; `competition.PHASE_BY_MONTH` (old engine months); `health.PHASE_BY_MONTH` (Matzka-style periods, reference programme only). `PHASE_GAIN` is gone, so the engine's phase is now only a label the bots use | One phase source |
+| Starting load | The engine passes its `START_LOAD` 100 to `monitoring.py` too; `adaptation.py`'s own protocols use 140. Capacities start at equilibrium with 60 % of the reference week, which is not the same load as CTL = ATL = 100, and women start with the same CTL as men | Start CTL and ATL from each athlete's habitual week |
+| Starting capacities vs ceilings | Fixed: new athletes start at `adaptation.initial_capacities` with 60 % of the reference week (`engine.HABITUAL_START`) | None |
 | Responder factor owner | Resolved in code (`adaptation.new_traits` draws `k`; `athletes.py` calls it), but [measurement.md](measurement.md) still lists the old lognormal 0.35 draw | Update the doc |
-| Two injury and two illness models | `training.injury_risk` and the engine's illness rule still run; `health.py` replaces both | Delete the old rules when `health.py` is wired in |
+| Two injury and two illness models | Fixed in the engine: `health.health_week` replaced the old rolls. `training.injury_risk` still exists but the engine no longer calls it | Delete it, or keep it only as the health model's building block |
 | Elite times | `physiology.ELITE_TIMES` copies `engine.BOATS`, which are not the Paddle UK world-leading times (K1 1000 men 207.0 vs 204.00 s; women's K1 1000 ratio 1.121 vs 1.145) | Available: refit `physiology` to the Paddle UK senior, U23 and junior times (evidence.md item 17) |
-| Ergometer times used for on-water calibration | `engine.SPREAD` and `athletes.CLUB_FRAC` were tuned to Wang & Zhao 2023, which are ergometer times | Use only the relative gaps, and calibrate on-water spread to regatta results (see "British club athletes") |
+| Ergometer times used for on-water calibration | `engine.SPREAD` is gone, but `athletes.CLUB_FRAC` was tuned to Wang & Zhao 2023, which are ergometer times | Use only the relative gaps, and calibrate on-water spread to regatta results (see "British club athletes") |
 | Lactate zone mapping | `adaptation.zone_split` maps toolkit zones to Matzka's 3 zones using the superseded 88 % / 95 % HRmax lactate figures | Available: redo the mapping with 84 % / 92 % (athlete-data.md) |
-| Unlabelled constants | 74 of 315 rows in [constants.md](constants.md), 57 in `engine.py` | Label them, or replace them at integration |
+| Unlabelled constants | 60 of 308 rows in [constants.md](constants.md), 43 in `engine.py` (mostly economy, morale, scouting and season rules) | Label them |
+
+## Found at stage 1 integration
+
+| Item | Now | Data or work that would fix it |
+|---|---|---|
+| Weekday doubles are rare | School and work close every weekday morning (`life.CLOSED`), so a weekday "am+pm" day usually loses its first session; only university students and weekends get real doubles. Real juniors and workers do train before school or work | Club attendance records by time of day; a separate early-morning slot |
+| Height and mass do not grow | Height, sitting height and mass are drawn once and never change, so a 16-year-old stays the same size for the whole match. Capacity ceilings still grow with age through `adaptation.MATURATION` | Growth data for British juniors; then update height, mass and maturity offset each season |
+| Trust is fixed | Trust is drawn once and never changes, whatever the coach does | Longitudinal coach-athlete relationship data (see "Technique, psychology and the coach") |
+| Prompt margin is thin | The largest demo-season prompts are about 19,900 characters against the 20,000 target (seeds 5, 11, 1 and 7) | Not a data gap: shrink the rules text or the log format |
+| Performance standard | `engine.STANDARD` (senior 6 %, junior 12 % of the elite time) was set by eye with the race model. In bot demo seasons national places are rare (0-7 a season across all clubs) | Calibrate against real club times relative to world-leading times (Paddle UK standards and regatta results) |
+| Potential mapping | `engine.PHYSIO_POTENTIAL` maps engine potential 40-97 to 22-82 on the physiology scale, set by eye | Calibrate with the harness against club and national-level time distributions |
+| Tests do not use a session slot | A test adds its load on Sunday, but the planned Sunday sessions still happen (`monitoring.TEST_SLOTS` says a test takes one) | Not a data gap: a code fix |
+| Illness ignores physio | Physio lowers injury and niggle chances only, while its description says "fewer injuries and illnesses" | A code or text fix; no data on medical support and illness in paddlers |
+| Exam weeks shown as one range | The timetable text shows the first to the last exam week, so January and summer university exams read as one long block | Not a data gap: list the blocks |
 
 ## Physiology and race speed (item B)
 
@@ -120,7 +136,7 @@ These are inconsistencies between the modules, not gaps in the evidence.
 | Item | Now | Data that would fix it |
 |---|---|---|
 | Technique as one number | One efficiency value (0.85-1.0) per athlete; no stroke rate, distance per stroke or boat control | Stroke-by-stroke data (rate, distance per stroke, boat speed) from instrumented boats |
-| Psychology | Morale is invented and affects race speed by up to about 7 %; no anxiety, confidence, motivation or burnout | Longitudinal questionnaires (for example a validated coach-athlete relationship scale) linked to attendance and results. Needs collecting |
+| Psychology | Morale is invented and changes race power by up to ±2 % (`engine.MORALE_POWER`); no anxiety, confidence, motivation or burnout | Longitudinal questionnaires (for example a validated coach-athlete relationship scale) linked to attendance and results. Needs collecting |
 | Coach-athlete relationship | Trust is a hidden number that never changes | Same as above |
 | Coaching staff | No coaches with their own skills, hours or athlete ratios | Club staffing data |
 
@@ -129,7 +145,7 @@ These are inconsistencies between the modules, not gaps in the evidence.
 | Item | Now | Data that would fix it |
 |---|---|---|
 | Money | Sponsor income, running costs, upgrades, grants and prizes are invented. The entry fee is 30 per seat; the real 2025 fee was £40 per competitor | British club accounts; Paddle UK fees (available: Year Book) |
-| Facilities | The "boats" facility adds up to about 1.6 % to the race score with no evidence | Equipment effect studies; probably stays a game assumption |
+| Facilities | The "boats" facility cuts race time by up to 0.5 %, and each gym or coaching level adds 5 % to the matching training dose, with no evidence | Equipment effect studies; probably stays a game assumption |
 | Volunteers, membership, fundraising | Not modelled | Club records |
 | Weather | Conditions are drawn per meet with a 70 % forecast; no seasonal pattern | Met Office records for the regatta venues |
 

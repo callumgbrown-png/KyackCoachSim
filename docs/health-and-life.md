@@ -1,7 +1,7 @@
 # health.py and life.py (realism items D and E)
 
-Two standalone modules for Phase 4 of [realism-plan.md](realism-plan.md). Neither is wired into the
-engine yet. They import `training.py` read-only, use only the standard library, and every function is
+Two modules for Phase 4 of [realism-plan.md](realism-plan.md). Both are now wired into the engine
+(`World._training` and `World._health_news`; see [engine.md](engine.md)). They import `training.py` read-only, use only the standard library, and every function is
 pure and deterministic given the `random.Random` passed in. Tests: `test_health.py` (about 60 s, most
 of it calibration) and `test_life.py`.
 

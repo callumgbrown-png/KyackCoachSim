@@ -11,21 +11,21 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import monitoring as mon
 import training as tr
 from engine import (BOATS, BOATS_PER_CLUB, CONDITIONS, ENTRY_FEE, FACILITIES, FORECAST_ACCURACY,
                     JUNIOR_MAX_AGE, LANES, MAX_EVENTS_PER_ATHLETE, MAX_LEVEL, MAX_UPGRADES_PER_TURN, MEETS,
-                    NATIONAL_GRANT, NATIONAL_PLACES, NATIONAL_POINTS, PHASE_GAIN, POINTS, PRIZES, STANDARD,
+                    NATIONAL_GRANT, NATIONAL_PLACES, NATIONAL_POINTS, POINTS, PRIZES, STANDARD, TESTS,
                     TURNS_PER_SEASON, week_info)
 
 TIMEOUT = 600
-NOTEBOOK_LIMIT = 1200
+NOTEBOOK_LIMIT = 1000
 
 MEET_TEXT = "; ".join(
     f"week {w} ({week_info(1, w)[1]:%d %b}): {n}" + (f", selection in {', '.join(sel)}" if sel else "")
     for w, (n, _, sel) in MEETS.items())
-BOAT_TEXT = "; ".join(f"{b} ({n}): {'/'.join(str(int(w * 100)) for w in ws)}"
-                      for b, (n, ws, _) in BOATS.items())
-PHASE_TEXT = "; ".join(f"{ph}: " + ", ".join(f"{k} x{v}" for k, v in g.items()) for ph, g in PHASE_GAIN.items())
+BOAT_TEXT = ", ".join(f"{b} ({n})" for b, (n, _) in BOATS.items())
+TEST_TEXT = "; ".join(f"{k}: {v}" for k, v in TESTS.items())
 ZONE_TEXT = ", ".join(f"Z{z} {tr.ZONE_NAMES[z]} {tr.ZONES[z]:.2f}" for z in tr.ZONES)
 REP_TEXT = ", ".join(f"Z{z} {m}" for z, m in tr.MAX_REP_MIN.items())
 DOSE_TEXT = ", ".join(f"{k} {v}" for k, v in tr.DOSE.items())
@@ -35,72 +35,56 @@ GOAL: finish with the most total championship points of any club after the final
 (tie-breaks: season titles, then reputation). One rival club is run by another AI coach;
 the rest are run by fixed computer rules. You are not told which.
 
-CALENDAR: one turn is one WEEK; a season is {TURNS_PER_SEASON} weeks from early October. Training phases follow the
-months: winter (Oct-Feb), spring (Mar-Apr), summer (May until the last meet), then off-season.
-Meets (all on Saturday): {MEET_TEXT}.
-All clubs act at the same time. Each week: facility upgrades, 7 days of training, the meet (if any), then money.
-SQUADS: 10 men (gender M) and 10 women (gender W). There are NO transfers: you cannot sign or release
-anyone. Between seasons everyone ages a year; paddlers aged 32+ may retire and are replaced by a youth academy junior.
+CALENDAR: one turn is one WEEK; {TURNS_PER_SEASON} weeks a season from early October. The phase label (winter Oct-Feb,
+spring Mar-Apr, summer to the last meet, then off-season) is only the calendar: bodies respond to the training done.
+Meets (Saturdays): {MEET_TEXT}. All clubs act at once: upgrades, 7 days of training, the meet, then money.
+SQUADS: 10 men (M), 10 women (W). NO transfers. Each season everyone ages a year; 32+ may retire, replaced by a junior.
 
-EVENTS: each boat class is raced by men (prefix M_) and women (prefix W_), e.g. M_K1_200.
-Boat classes (crew size): skill weighting sprint/endurance/technique/strength: {BOAT_TEXT}.
-Race order: {", ".join(BOATS)}; paddlers tire through the day.
-You may enter up to {BOATS_PER_CLUB} boats per event and at most {MAX_EVENTS_PER_ATHLETE} events per athlete per meet.
-Each seat costs an entry fee of {ENTRY_FEE}. With more than {LANES} boats there are two heats: the first 3 of each
-heat go to the final, 4th-7th go to a semi-final, and the semi-final fills the remaining final lanes.
-Every round adds fatigue and training load. Only boats in the final score points.
-Weather ({", ".join(CONDITIONS)}) changes times and which skills matter; the forecast is right about
-{int(FORECAST_ACCURACY * 100)}% of the time. Crosswind raises capsize risk for weak technique. 200 m races carry a
-small false-start risk. K2 and K4 are faster the more often that exact crew has raced together.
-AVAILABILITY: "unavailable_weeks" is how many more weeks an athlete misses, including this one. An athlete who
-falls ill or is injured during this week's training also misses this week's meet, and that boat is not raced.
+WHAT YOU SEE: never true fitness, strength or fatigue; only age, timetable (school, uni or work: busy slots,
+exam weeks) and noisy MEASUREMENTS: sessions done, minutes, RPE load, TRIMP from measured heart rate, wellness
+0-100, morning HR, a staff technique rating 1-10 every 4th week, and tests you order ("tests": {{"<athlete_id>":
+"<test>"}}, on Sunday, one per athlete per week, small extra load): {TEST_TEXT}.
 
-NATIONAL TEAM: selection meets choose it in the listed boat classes. In each of those events, the first
-{NATIONAL_PLACES} boats in the final whose time is within {int(STANDARD["senior"] * 100)}% of the elite reference time
-take the senior places, and the first {NATIONAL_PLACES} all-junior boats (every paddler aged {JUNIOR_MAX_AGE} or under)
-within {int(STANDARD["junior"] * 100)}% take the junior places. Both places can be yours. A senior place gives your
-club {NATIONAL_POINTS["senior"]} points and {NATIONAL_GRANT["senior"]}; a junior place {NATIONAL_POINTS["junior"]} points and
-{NATIONAL_GRANT["junior"]}. Selection events give no other points or prizes; the other events at those meets score
-normally. Selected paddlers gain morale and train slightly better until next season's first selection meet.
-OTHER EVENTS: points for final places 1-{len(POINTS)}: {POINTS}. Prize money: {PRIZES}. The National Championships
-pay DOUBLE. The season's top scorer wins a cash and reputation bonus.
+EVENTS: M_ and W_ races in each boat class (crew size): {BOAT_TEXT}, raced in that order; paddlers tire through the
+day. A physiological model times races from aerobic power, anaerobic capacity, peak power (strength), technique
+and mass: 200 m leans on peak and anaerobic power, 1000 m on aerobic power. Up to {BOATS_PER_CLUB} boats per event, at
+most {MAX_EVENTS_PER_ATHLETE} events per athlete, entry fee {ENTRY_FEE} per seat. Over {LANES} boats: two heats; first 3 of each reach the
+final, 4th-7th a semi-final that fills the other final lanes. Every round adds fatigue and load; only finals score.
+Weather ({", ".join(CONDITIONS)}) changes times; the forecast is right {int(FORECAST_ACCURACY * 100)}% of the time. Crosswind
+raises capsize risk for weak technique; 200 m has a small false-start risk. K2/K4 improve each time that exact
+crew races together. "unavailable_weeks" = weeks still to miss, including this one; anyone ill or injured in this
+week's training also misses this week's meet.
 
-TRAINING: you are the coach and must write structured workouts and a weekly plan for EACH athlete.
-A workout has a mode ({", ".join(tr.MODES)}), warmup_min (0-40), cooldown_min (0-30) and up to {tr.MAX_SETS} sets.
-A set is reps (1-40) x work_min at a zone, with rest_min (0-15) between reps. Zones are %heart-rate-reserve bands,
-mid value used: {ZONE_TEXT}. Z6 is sprint work, counted as 0.95 for load. Longest single rep in minutes: {REP_TEXT}.
-Gym is limited to Z4 and drills to Z3. A session is at most {tr.MAX_SESSION_MIN} minutes; out-of-range numbers are
-clamped and an over-long session is rejected. Your library holds at most {tr.MAX_WORKOUTS} workouts.
-A plan is a 7-day week (Mon-Sun; each day a workout name, "rest", or two joined with "+") and ONE load factor
-({tr.LOAD_RANGE[0]}-{tr.LOAD_RANGE[1]}) that scales the whole week's volume.
-LOAD AND FATIGUE:
-TRIMP (Banister) = minutes x HRR x a x e^(b x HRR); men a=0.64 b=1.92, women a=0.86 b=1.67, so the same session
-gives women about 14% more TRIMP (their tolerance is scaled to match). Warm-up and cool-down count at Z1, rests
-between reps at {tr.REST_HRR:.2f} HRR. Racing adds load too.
-Fitness CTL and fatigue ATL are exponential averages of DAILY TRIMP over about {tr.CTL_DAYS} and {tr.ATL_DAYS} days
-(better physio shortens the fatigue average). Form TSB = CTL - ATL. The 0-100 fatigue score rises when ATL exceeds
-CTL or exceeds the athlete's daily load tolerance (lower for juniors). Race speed improves a little with fitness and
-positive form and drops with fatigue, so taper (reduce load for 1-2 weeks) before important meets.
-INJURY: the base risk is per training hour (published kayak rates; higher for women). It rises when this week's
-TRIMP is above 1.25x (much more above 1.5x) the average of the previous 3 weeks (an average under
-{int(tr.BASELINE_FLOOR)} counts as {int(tr.BASELINE_FLOOR)}, so the first full week back after time off reads as a spike),
-when mean daily TRIMP exceeds tolerance, and with very high weekly sprint (Z6) or gym minutes. Injuries last
-1-8 weeks. ILLNESS is likelier in winter, when fatigued, and when MONOTONY (mean/SD of daily load) was above 2
-last week: vary hard and easy days.
-SKILL GAINS come from the work itself, with diminishing returns each week, slowed by overload and fatigue, and
-faster for young athletes and with better facilities. Weekly minutes for one strong dose: {DOSE_TEXT}.
-Water work builds endurance per minute Z1 0.5, Z2 1.0, Z3 1.2, Z4 1.5, Z5 1.6, Z6 0.1; sprint Z4 0.1, Z5 0.5,
-Z6 1.6; technique 0.25-0.8 (most at Z1 and Z6); Z6 also strength 0.5. Drills: technique 1.6, endurance 0.3.
-Gym builds strength 0.45 (Z1), 0.7 (Z2), 1.0 (Z3), 1.15 (Z4). Warm-up and cool-down on water add a little
-endurance and technique. A skill that gets little work fades. Time of year multiplies gains: {PHASE_TEXT}.
-Gains slow near an athlete's hidden potential (you only see a scouted range). From age 30 athletes lose some
-sprint, strength and endurance each season.
-MORALE affects race speed (up to about 7%). It rises with medals and national selection and falls with high
-fatigue, monotonous training, being left out of a meet, injury and club debt.
-FACILITIES (levels 1-{MAX_LEVEL}, at most {MAX_UPGRADES_PER_TURN} upgrade per week, each level adds 70 a week of upkeep):
-{"; ".join(f"{k}: {v}" for k, v in FACILITIES.items())}.
-MONEY: weekly sponsor and membership income grows with reputation. You pay running costs, facility upkeep
-and entry fees. Debt damages morale and reputation every week.
+NATIONAL TEAM: at selection meets, in each listed event the first {NATIONAL_PLACES} final boats within {int(STANDARD["senior"] * 100)}% of the
+elite reference time take senior places ({NATIONAL_POINTS["senior"]} points, {NATIONAL_GRANT["senior"]}), and the first {NATIONAL_PLACES} all-junior boats (all
+aged {JUNIOR_MAX_AGE} or under) within {int(STANDARD["junior"] * 100)}% take junior places ({NATIONAL_POINTS["junior"]} points, {NATIONAL_GRANT["junior"]}). Selection events give no
+other points or prizes. Selected paddlers gain morale and train slightly better until next season's selection.
+OTHER EVENTS: final places 1-{len(POINTS)} score {POINTS}, prizes {PRIZES}; National Championships DOUBLE. The season's
+top scorer gets a cash and reputation bonus.
+
+TRAINING: write workouts and a weekly plan for EACH athlete. Workout: mode ({", ".join(tr.MODES)}), warmup_min 0-40,
+cooldown_min 0-30, up to {tr.MAX_SETS} sets of reps (1-40) x work_min at a zone, rest_min 0-15. Zones are %HR-reserve
+bands (mid value used): {ZONE_TEXT}; Z6 sprint counts 0.95 for load. Longest rep (min): {REP_TEXT}. Gym max
+Z4, drills max Z3; over {tr.MAX_SESSION_MIN} min rejected; library max {tr.MAX_WORKOUTS}. Plan: 7 days Mon-Sun (name, "rest" or "am+pm")
+and ONE load factor {tr.LOAD_RANGE[0]}-{tr.LOAD_RANGE[1]} scaling the volume. Sessions clashing with the timetable are missed (a
+lone session moves from a busy morning to a free evening); athletes skip more when tired, in exams and with low
+trust, and hit zones only roughly.
+LOAD: TRIMP = minutes x HRR x a x e^(b x HRR) (men a=0.64 b=1.92, women a=0.86 b=1.67). CTL and ATL average daily
+TRIMP over about {tr.CTL_DAYS} and {tr.ATL_DAYS} days (physio shortens ATL). Load above usual masks race power by up to several
+percent; a 1-2 week volume cut (taper) unmasks it. Juniors tolerate less.
+ADAPTATION: each week's work pulls each capacity towards what that work sustains (diminishing returns); too little
+and it fades (aerobic fastest, technique slowest). Aerobic: Z1-Z4 water minutes; anaerobic: Z5-Z6; peak power:
+gym and Z6; technique: drills, easy and sprint paddling. Strong weekly dose (min): {DOSE_TEXT}. Responses differ
+a lot (hidden); the young adapt faster; fatigue slows gains; after 30 the ceiling falls; gains stop near hidden
+potential (scouted range shown).
+HEALTH: injury risk per training hour (higher for women) rises when weekly TRIMP is over 1.25x (more over 1.5x)
+the prior 3 weeks' average (floor {int(tr.BASELINE_FLOOR)}), when daily TRIMP exceeds tolerance, and with very high Z6 or gym
+minutes. Many injuries start as a NIGGLE seen only as soreness in wellness: full load through it triples the
+risk. The injured do allowed sessions at half volume, then return at 50% then 75% (return_volume). ILLNESS
+rises with load x monotony, in winter and in exam weeks. MORALE slightly affects speed (medals and selection
+raise it; fatigue, monotony, being left out, injury and debt lower it).
+FACILITIES (levels 1-{MAX_LEVEL}, {MAX_UPGRADES_PER_TURN} upgrade/week, +70/week upkeep per level): {"; ".join(f"{k}: {v}" for k, v in FACILITIES.items())}.
+MONEY: income grows with reputation; costs are running costs, upkeep and entry fees; debt hurts morale and reputation.
 
 REPLY with ONE JSON object and nothing else. Every key is optional; send only what changes:
 {{"workouts": {{"name": {{"mode": "water", "warmup_min": 15, "cooldown_min": 10,
@@ -108,6 +92,7 @@ REPLY with ONE JSON object and nothing else. Every key is optional; send only wh
  "plans": {{"<athlete_id>": {{"week": ["name","name+name","rest","name","rest","name","name"], "load": 1.0}}}},
  "entries": {{"M_K1_200": [["id"], ["id"]], "W_K2_500": [["id","id"], ["id","id"]]}},
  "upgrades": ["facility_name"],
+ "tests": {{"<athlete_id>": "tt1000"}},
  "reasoning": "2-3 sentences explaining this week's strategy",
  "notebook": "private notes to your future self, max {NOTEBOOK_LIMIT} characters"}}
 Each event is a list of boats; each boat a list of athlete ids. Entries count only in meet weeks.
@@ -116,12 +101,13 @@ so remember to raise the load again after a taper. Tailor plans to each athlete.
 Your only memory between weeks is the notebook. Use no tools."""
 
 
-LAST_MEET_WEEKS = 2     # full results of the last meet are repeated for this many weeks
+LAST_MEET_WEEKS = 1     # full results of the last meet are repeated for this many weeks
 COHESION_SHOWN = 8      # the most practised current crews
 
 
 def _table(rows):
-    columns = list(rows[0]) if rows else []
+    """Rows of dicts as columns plus value lists; a column empty in every row is left out."""
+    columns = [k for k in rows[0] if any(r.get(k) is not None for r in rows)] if rows else []
     return {"columns": columns, "rows": [[r.get(k) for k in columns] for r in rows]}
 
 
@@ -142,47 +128,60 @@ def compact(obs):
     club["crew_cohesion"] = dict(crews[:COHESION_SHOWN])
     rows = []
     for a in club.pop("athletes"):
-        last = a.pop("last_week") or {}
-        a.update({"week_trimp": last.get("weekly_trimp"), "trimp_by_day": last.get("trimp_by_day"),
-                  "week_minutes": last.get("minutes"), "sessions_missed": last.get("sessions_missed"),
-                  "load_vs_prior_3_weeks": last.get("load_vs_prior_3_weeks"), "monotony": last.get("monotony")})
+        a["log"] = " | ".join(a["log"])
+        if a["older"]:      # mean TRIMP, sRPE and wellness; best tests are already in 'latest'
+            a["older"] = " ".join(a["older"].split()[1:4])
+        a["life"] = a["life"].replace(" am", "am").replace(" pm", "pm").replace("; busy ", ": busy ")
+        a.pop("height_cm", None)        # used only for the maturity offset, which is shown
+        a["latest"] = " ".join(f"{k} {v[0]}w{v[1]}" for k, v in sorted(a["latest"].items())) or None
         rows.append(a)
     club["athletes"] = _table(rows)
     groups = {}
     for aid, plan in club.pop("current_plans").items():
-        groups.setdefault(json.dumps(plan, sort_keys=True), []).append(aid)
-    club["current_plans"] = [{"plan": json.loads(k), "athletes": ids} for k, ids in groups.items()]
+        key = plan if isinstance(plan, str) else f"{' '.join(plan['week'])} x{plan['load']}"
+        groups.setdefault(key, []).append(aid)
+    club["current_plans"] = groups
     last = obs.get("last_meet")
     if last:
         if last["season"] != obs["season"] or obs["week"] - last["week"] > LAST_MEET_WEEKS:
             obs["last_meet"] = {k: last[k] for k in ("name", "season", "week", "conditions")}
             obs["last_meet"]["note"] = "full results were shown in the weeks after the meet"
         else:
-            last["finals_top_3"] = {e: [[x[0], codes.get(x[1], x[1]), x[2]] for x in lanes[:3]]
+            last["finals_top_3"] = {e: [f"{codes.get(x[1], x[1])} {x[2]}" for x in lanes[:3]]
                                     for e, lanes in last.pop("finals").items()}
+            ids = {a[0]: a[1] for a in zip([r[1] for r in club["athletes"]["rows"]],
+                                           [r[0] for r in club["athletes"]["rows"]])}
+            for boat in last["your_boats"]:      # crews as athlete ids (the athlete table has the names)
+                boat[3] = [ids.get(n, n) for n in boat[3]]
     for w in club["workout_library"].values():
         w.pop("trimp_men", None)
         w.pop("trimp_women", None)
     team = obs.get("national_team")
     if team:
-        for squads in team["events"].values():
-            for places in squads.values():
-                for p in places:
-                    p["club"] = codes.get(p["club"], p["club"])
-                    if p["club"] != codes.get(club["name"]):
-                        p.pop("crew", None)
+        # Each place as "club time", plus the crew (athlete ids) for your own boats only.
+        ids = {r[1]: r[0] for r in club["athletes"]["rows"]}
+        mine = codes.get(club["name"])
+        team["events"] = {e: {squad: [f"{codes.get(p['club'], p['club'])} {p['time']}"
+                                      + (" " + "+".join(ids.get(n, n) for n in p["crew"])
+                                         if codes.get(p["club"]) == mine else "")
+                                      for p in places]
+                              for squad, places in squads.items() if places}
+                          for e, squads in team["events"].items()}
+        team["events"] = {e: s for e, s in team["events"].items() if s}
     for w in club["workout_library"].values():
         w["sets"] = [[s["reps"], s["work_min"], s["rest_min"], s["zone"]] for s in w["sets"]]
     return obs
 
 
 FORMAT_NOTE = (
-    "HOW THE SITUATION IS WRITTEN: the athlete list and league table are tables (each row holds the values "
-    "for the listed columns). current_plans lists each distinct plan with its athletes. Clubs appear as "
-    "codes (see club_codes). In workout_library each set is [reps, work_min, rest_min, zone]; write your own "
-    f"workouts in the object form shown above. crew_cohesion lists your {COHESION_SHOWN} most practised current "
-    "crews. National team crews are shown only for your club. For "
-    f"{LAST_MEET_WEEKS} weeks after a meet, last_meet gives each final's top 3 and all of your boats.")
+    "FORMAT: athletes and league_table are tables (rows of values for the columns). An athlete's log is the last "
+    f"3 weeks, split by |, each: {mon.ROW_LEGEND.split('Rows: ', 1)[1].split(' old=')[0]} 'older' = earlier weeks "
+    "(mean T=TRIMP/wk, S=sRPE/wk, W=wellness, m=lowest wellness); 'latest' = last result of each test and technique "
+    "rating (value w week); measured_load = CTL/ATL from measured TRIMP. current_plans: each distinct plan (Mon-Sun, then x load) with "
+    "its athletes. Clubs are codes (club_codes). Library sets are [reps, work_min, rest_min, zone]; write new "
+    f"workouts in the object form above. crew_cohesion: your {COHESION_SHOWN} most practised crews. National team "
+    "places are club time (crew ids only for your club); events with no places are left out. In the week after a meet, last_meet has each final's top 3 (club time) "
+    "and all your boats.")
 
 
 def build_prompt(obs, notebook):
@@ -191,7 +190,7 @@ def build_prompt(obs, notebook):
             f"CURRENT SITUATION (JSON):\n{json.dumps(compact(obs), separators=(',', ':'))}\n")
 
 
-DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "reasoning", "notebook"}
+DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "tests", "reasoning", "notebook"}
 MAX_REPLY = 200_000
 
 

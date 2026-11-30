@@ -3,7 +3,8 @@
 Every numeric constant in the realism modules (`physiology.py`, `adaptation.py`, `health.py`, `life.py`,
 `athletes.py`, `monitoring.py`, `competition.py`) and in `training.py` and `engine.py`, with the label
 it carries in the code. Compiled on 30 Nov 2026 from branch `realism` (commit 7fbe1b0) by reading the
-code. Part of "done means" in [realism-plan.md](realism-plan.md): every constant labelled.
+code. Part of "done means" in [realism-plan.md](realism-plan.md): every constant labelled. The
+`engine.py` section and the counts were updated after the stage 1 integration.
 
 **How to read it**
 
@@ -29,25 +30,25 @@ Counted from the rows below (one row per constant or grouped rule).
 
 | Label | Rows |
 |---|---|
-| published | 24 |
+| published | 23 |
 | official rule | 18 |
 | from user's lab dataset | 15 |
-| fitted to target | 17 |
-| game assumption | 146 (14 of them blanket only) |
+| fitted to target | 16 |
+| game assumption | 153 (14 of them blanket only) |
 | Toolkit | 8 |
-| structural | 13 |
-| **UNLABELLED** | **74** |
-| **Total** | **315** |
+| structural | 15 |
+| **UNLABELLED** | **60** |
+| **Total** | **308** |
 
-UNLABELLED by file: `engine.py` 57 of 70 rows, `monitoring.py` 7, `adaptation.py` 3, `athletes.py` 3,
+UNLABELLED by file: `engine.py` 43 of 63 rows, `monitoring.py` 7, `adaptation.py` 3, `athletes.py` 3,
 `health.py` 2, `competition.py` 2, and none in `physiology.py`, `life.py` or `training.py` (but 14
-`training.py` rows rely only on its blanket sentence). `engine.py` is the worst by far: apart from `PHASE_GAIN`, `RACE_TRIMP`, `SPREAD`, `STANDARD`,
-`rest_hr`, `max_hr` and the calendar note, none of its numbers carries a label. Most engine numbers will
-be replaced at integration, but the economy, morale, scouting and season-end rules will survive and
-need labels.
+`training.py` rows rely only on its blanket sentence). `engine.py` is still the worst by far: the new
+race-day and facility constants, `RACE_TRIMP`, `CONDITIONS`, `STANDARD`, `HABITUAL_START`,
+`PHYSIO_POTENTIAL` and the calendar note carry labels, but the economy, morale, scouting and season-end
+rules do not.
 
-Labels that need checking (details in the notes): `engine.SPREAD` and `athletes.CLUB_FRAC` were tuned to
-Wang & Zhao **ergometer** times; `engine.BOATS` elite times (which `physiology` is fitted to) are not the
+Labels that need checking (details in the notes): `athletes.CLUB_FRAC` was tuned to Wang & Zhao
+**ergometer** times (`engine.SPREAD` is gone); `engine.BOATS` elite times (which `physiology` is fitted to) are not the
 Paddle UK world-leading times; the 3-zone mapping in `adaptation.zone_split` rests on the superseded
 88 % / 95 % lactate figures; `adaptation.TARGETS["taper"]` is 2.5 % where Mujika & Padilla say about 3 %.
 
@@ -65,14 +66,14 @@ Paddle UK world-leading times; the 3-zone mapping in `adaptation.zone_split` res
 | `MIN_MASS_FACTOR` | physiology.py | 0.5 | game assumption | Floor on the mass factor |
 | `CAP_EXPONENT` | physiology.py | 2.0 | game assumption | Chosen so +1.4 % fmax gives about −0.3 % at 200 m (Pickett 2018); in effect fitted to target |
 | `ELITE_COHESION` | physiology.py | 100 | game assumption | Elite crews fully cohesive |
-| `CONDITION_FACTORS` | physiology.py | 1.000 / 0.975 / 1.040 / 1.022 | game assumption | Copied from `engine.CONDITIONS`, which is UNLABELLED there |
+| `CONDITION_FACTORS` | physiology.py | 1.000 / 0.975 / 1.040 / 1.022 | game assumption | Copied from the old `engine.CONDITIONS` time factors, which the engine no longer has; now the only copy |
 | `ELITE["M"]` cp, wprime, fmax | physiology.py | 301.13 W, 20 095 J, 894.54 W | fitted to target | Men's three K1 times in `ELITE_TIMES` plus 30 s power = 657.9 W (Mika 2026). No kayak CP/W′ data to check against |
 | `ELITE["W"]` cp, wprime, fmax | physiology.py | 178.07 W, 14 885 J, 437.29 W | fitted to target | Women's three K1 times, same K1 hull. W/M cp 0.59 (lab F/M LT power 0.70) |
 | `ELITE[*].eff` | physiology.py | 0.98 | game assumption | |
 | `ELITE[*].mass_kg` | physiology.py | 85 / 67 kg | published: Mika et al. 2026, Sports 14(9):414 | Rounded means |
 | `DRAG` | physiology.py | K1 3.16221; K2 5.01490/5.01858; K4 7.64314/7.99152 W/(m/s)³ | fitted to target | `ELITE_TIMES` (game assumption) |
-| `CONDITION_DRAG` | physiology.py | tailwind 0.93415, headwind 1.11146, chop 1.06036 | fitted to target | Reproduces `engine.CONDITIONS` time factors on men's K1 500 |
-| `cohesion_factor` | physiology.py | 0.94 + 0.09 × cohesion/100 | game assumption | "as engine._round (game assumption there)"; engine has no label |
+| `CONDITION_DRAG` | physiology.py | tailwind 0.93415, headwind 1.11146, chop 1.06036 | fitted to target | Reproduces `CONDITION_FACTORS` (the old engine time factors) on men's K1 500; the engine now uses it for race times |
+| `cohesion_factor` | physiology.py | 0.94 + 0.09 × cohesion/100 | game assumption | The old engine crew factor; the engine now calls this function |
 | `ELITE_P30_MEN` | physiology.py | 657.9 W | published: Mika et al. 2026 | 30 s Wingate mean, men, summer, n = 15 |
 | `elasticity_200(pct)` | physiology.py | 1.4 % | published: Pickett et al. 2018 | Strength change that equals the 0.3 % SWC |
 | solver settings | physiology.py | tol 1e-9, max_iter 200, Gauss-Newton start (50, 3, 3 or 300), step ±0.5, h 1e-6, golden bounds 0.1-100 and 0.5-2 | structural | Numerical method only |
@@ -165,7 +166,7 @@ Paddle UK world-leading times; the 3-zone mapping in `adaptation.zone_split` res
 | `REFERENCE_LIBRARY`, `REFERENCE_PLANS` | health.py | 11.9 h/wk; 6/7/9 water sessions | game assumption | Shaped on Matzka 2022 |
 | `PHASE_BY_MONTH` | health.py | Oct-Jan early, Feb-May late, Jun-Aug competition, Sep transition | game assumption | Differs from `competition.PHASE_BY_MONTH` |
 | `REFERENCE_AGES` | health.py | 16-19 | game assumption | |
-| `REFERENCE_FRAGILITY` | health.py | U(0.6, 1.5) | UNLABELLED (game assumption) | "engine._template", unlabelled there |
+| `REFERENCE_FRAGILITY` | health.py | U(0.6, 1.5) | UNLABELLED (game assumption) | Same as `engine._template` fragility, unlabelled there |
 | `REFERENCE_PHYSIO` | health.py | 1 | structural | Engine start level |
 | `MAX_PLAN` | health.py | "vo2+long" daily, load 1.4 | game assumption | Exploit test |
 | calibration settings | health.py | 1000 seasons, 5 iterations, seeds 1 and 7 | structural | |
@@ -176,7 +177,7 @@ Paddle UK world-leading times; the 3-zone mapping in `adaptation.zone_split` res
 |---|---|---|---|---|
 | `DAYS`, `AM`, `PM`, `SLOTS_PER_DAY`, `WEEKDAYS`, `WEEKEND`, `SEASON_WEEKS` | life.py | 7, 0, 1, 2, Mon-Fri, Sat-Sun, 52 | structural | |
 | `DEFAULT_SEASON_YEAR` | life.py | 2026 | game assumption | |
-| `season_start` rule | life.py | Monday of the week holding 1 Oct | game assumption ("game rule") | **Check:** three different week-1 rules (see still-unrealistic.md, integration) |
+| `season_start` rule | life.py | Monday of the week holding 1 Oct | game assumption ("game rule") | The engine passes its own start instead. **Check:** competition.py still differs (see still-unrealistic.md, integration) |
 | `week_month` | life.py | month of the week's Thursday | structural | |
 | `WINTER_BY_MONTH` | life.py | Dec-Feb 1.0, Nov/Mar 0.5 | game assumption | |
 | `SCHOOL_EXAMS` (ewni) | life.py | 7 May-24 Jun 2026; 10 May-23 Jun 2027 | official rule: Ofqual 2026; JCQ Key Dates 2027 | Contingency day included |
@@ -343,27 +344,37 @@ the injury rates and sites as Gao et al. 2025, and "everything else" as a game a
 
 ## engine.py
 
-`engine.py` labels very little. Most of these numbers belong to the old skill model and will be
-replaced at integration, but the economy, morale, scouting and season rules will stay.
+`engine.py` still labels little, but the stage 1 integration removed the old skill model (`SKILLS`,
+`PHASE_GAIN`, `WEEK_GAIN`, `DETRAIN`, `SPREAD`, the skill weights in `BOATS` and `CONDITIONS`, the old race,
+illness, injury, adaptation and ageing rules). The body, race, health and measurement numbers now live in
+the realism modules above. The new race-day and facility constants are labelled game assumptions.
 
 | Name | File | Value | Label | Note |
 |---|---|---|---|---|
 | `TURNS_PER_SEASON` | engine.py | 52 | structural | |
-| `SEASON_START` | engine.py | 5 Oct 2026 (first Monday of October) | structural | **Check:** life.py and competition.py start on 28 Sep 2026 |
+| `SEASON_START` | engine.py | 5 Oct 2026 (first Monday of October) | structural | The engine passes this start to life.py. **Check:** competition.py starts on 28 Sep 2026 |
 | `MEETS` weeks | engine.py | 27, 31, 34, 39, 44, 48 | official rule (pattern): Paddle UK 2025 junior policy; other weeks game assumption | `CALENDAR_SOURCES`. Replaced by `competition.build_calendar` |
-| `RACE_WEEKDAY` | engine.py | 5 (Saturday) | UNLABELLED (game assumption) | |
-| phase week thresholds | engine.py | winter ≤ 21, spring ≤ 30, summer to week 48 | UNLABELLED (game assumption) | |
-| `PHASE_GAIN` | engine.py | per phase and skill | game assumption | Removed by adaptation.py |
-| `WEEK_GAIN` | engine.py | 0.5 | UNLABELLED (game assumption) | |
-| `DETRAIN` | engine.py | 0.25/0.25/0.05/0.2 | UNLABELLED (game assumption) | |
+| `RACE_WEEKDAY` | engine.py | 5 (Saturday) | UNLABELLED (game assumption) | Also the day race load is logged |
+| phase week thresholds | engine.py | winter ≤ 21, spring ≤ 30, summer to week 48 | UNLABELLED (game assumption) | Now a label only (the bots use it) |
 | `RACE_TRIMP` | engine.py | 45/35/35/35/28 | game assumption | |
-| `START_LOAD` | engine.py | 100 TRIMP/day | UNLABELLED (game assumption) | adaptation uses 140, monitoring 55 |
+| `START_LOAD` | engine.py | 100 TRIMP/day | UNLABELLED (game assumption) | Also passed to monitoring.py; adaptation's protocols use 140 |
 | `DEFAULT_LIBRARY`, `DEFAULT_PLAN` | engine.py | steady 60 min, drills, gym | UNLABELLED (game assumption) | |
 | `BOATS` crew sizes | engine.py | 1/4/1/2/1 | UNLABELLED (official rule) | |
-| `BOATS` skill weights | engine.py | per class | UNLABELLED (game assumption) | |
-| `BOATS` elite times | engine.py | 207.0/232.0 … 34.5/39.5 s | UNLABELLED (game assumption) | **Check:** not the Paddle UK world-leading times |
-| `SPREAD` | engine.py | 0.0051 … 0.0071 | fitted to target | Wang & Zhao club means. **Check:** those are ergometer times |
-| `CONDITIONS` | engine.py | time factors 1.000/0.975/1.040/1.022; skill weights; capsize 0.3/0.6/1.0/3.0 | UNLABELLED (game assumption) | |
+| `BOATS` elite times | engine.py | 207.0/232.0 … 34.5/39.5 s | UNLABELLED (game assumption) | `physiology.DRAG` is fitted to them. **Check:** not the Paddle UK world-leading times |
+| `CONDITIONS` | engine.py | capsize 0.3/0.6/1.0/3.0 | game assumption | Time effect now `physiology.CONDITION_DRAG` |
+| `DAY_FORM_SD` | engine.py | 0.02 (power × exp N(0, 0.02)) | game assumption | With `BOAT_TIME_SD` about 1 % time CV, inside the 1-2 % race-to-race variability of Bonetti & Hopkins 2010 (published, abstract) |
+| `BOAT_TIME_SD` | engine.py | 0.006 | game assumption | See `DAY_FORM_SD` |
+| `MORALE_POWER` | engine.py | 0.02 (± 2 % power from morale 40 to 100) | game assumption | |
+| `BOATS_FACILITY` | engine.py | 0.125 % time per level above 1 (max 0.5 %) | game assumption | |
+| `TRAINING_FACILITY` | engine.py | + 5 % dose per gym or coaching level above 1 | game assumption | |
+| `NATIONAL_CAMP` | engine.py | dose × 1.05 | game assumption | |
+| `TECH_RANGE` | engine.py | eff 0.80-1.00 → technique 0-100 | UNLABELLED (game assumption) | Same mapping as `monitoring.technique_view`, labelled there |
+| `HABITUAL_START` | engine.py | 0.6 (= `adaptation.PREV_HABITUAL`) | game assumption | New athletes start at equilibrium with 60 % of the reference week |
+| `PHYSIO_POTENTIAL` | engine.py | 22 + (60/57) × (potential − 40): 40 → 22, 97 → 82 | game assumption | Set by eye |
+| `LOG_WEEKS` | engine.py | 3 | structural | Weeks of rows shown to the coach; prompt size |
+| `MEASURE_KEEP` | engine.py | 16 | structural | Weekly records kept per athlete |
+| test day | engine.py | Sunday (day 6) | UNLABELLED (game assumption) | |
+| technique rating | engine.py | every 4th week (week % 4 = 0) | UNLABELLED (game assumption) | |
 | `FORECAST_ACCURACY` | engine.py | 0.7 | UNLABELLED (game assumption) | Real hit rate about 0.775 |
 | `LANES` | engine.py | 9 | UNLABELLED (official rule: ICF 8.2.3) | |
 | `POINTS`, `PRIZES` | engine.py | 12 … 1; 500 … 30 | game assumption | Via `CALENDAR_SOURCES` |
@@ -373,7 +384,7 @@ replaced at integration, but the economy, morale, scouting and season rules will
 | `MAX_EVENTS_PER_ATHLETE` | engine.py | 3 | UNLABELLED (game assumption) | |
 | `NATIONAL_PLACES` | engine.py | 2 | UNLABELLED (game assumption: user's rule) | |
 | `JUNIOR_MAX_AGE` | engine.py | 18 | UNLABELLED (official rule: ICF 1.4.4) | |
-| `STANDARD` | engine.py | senior 24 %, junior 32 % | game assumption | |
+| `STANDARD` | engine.py | senior 6 %, junior 12 % | game assumption | Set by eye with the race model so the best seniors meet it in a good race and most juniors do not |
 | `NATIONAL_POINTS` | engine.py | 8 / 5 | UNLABELLED (game assumption) | |
 | `NATIONAL_GRANT` | engine.py | 900 / 500 | UNLABELLED (game assumption) | |
 | `SQUAD_AGES` | engine.py | 16-30 (10 ages) | UNLABELLED (game assumption) | |
@@ -382,33 +393,19 @@ replaced at integration, but the economy, morale, scouting and season rules will
 | `MAX_NEWS` | engine.py | 30 | structural | |
 | `upgrade_cost` | engine.py | 6000 × (level + 1) | UNLABELLED (game assumption) | |
 | starting reputation | engine.py | 20 | UNLABELLED (game assumption) | |
-| `_template` skills | engine.py | 36 + 2.3/yr (to 9 y), SD 6, 20-75 | UNLABELLED (game assumption) | |
-| `_template` potential | engine.py | + U(6, 36), − 2/yr over 22, 40-97 | UNLABELLED (game assumption) | |
+| `_template` potential | engine.py | best of 4 × clamp(36 + 2.3/yr (to 9 y) + N(0, 6), 20, 75), + U(6, 36), − 2/yr over 22, 40-97 | UNLABELLED (game assumption) | Kept from the skill model so the draw count stays the same |
 | `_template` fragility | engine.py | U(0.6, 1.5) | UNLABELLED (game assumption) | |
-| `_template` max_hr | engine.py | 208 − 0.7 age + N(0, 8.5) | published: Tanaka et al. 2001; SD from user's lab dataset | Replaced by athletes.py (209 − 0.65 age) |
-| `_template` rest_hr | engine.py | U(48, 62) + 4 women | game assumption | |
 | starting fatigue, morale | engine.py | 18, 70 | UNLABELLED (game assumption) | |
 | scouting width | engine.py | 30 − 5 × level | UNLABELLED (game assumption) | |
 | `sponsor_income` | engine.py | 580 + 18.5 × reputation | UNLABELLED (game assumption) | |
 | `running_costs` | engine.py | 140 + 21/athlete + 70 per level above 1 | UNLABELLED (game assumption) | |
-| physio ATL days | engine.py | − 0.25 day per level | UNLABELLED (game assumption) | |
-| physio guard | engine.py | 1.12 − 0.12 × physio | UNLABELLED (game assumption) | Labelled in training.py, not here |
-| illness chance | engine.py | 0.004 × 1.6 winter × (1 + max(0, mono − 2)) × (1 + F/50) × guard; default monotony 1.5 | UNLABELLED (game assumption) | Replaced by health.py |
+| physio ATL days | engine.py | (7 − 0.25 per level) / recovery | UNLABELLED (game assumption) | `recovery` is labelled in athletes.py |
 | morale rules | engine.py | − 1 out; − 1.5 fatigue > 65; − 0.5 monotony > 2.5; drift to 65 at 5 %/wk | UNLABELLED (game assumption) | |
-| `_adapt` youth | engine.py | 1.6 − 0.085/yr, 0.2-1.6 | UNLABELLED (game assumption) | Replaced by adaptation.py |
-| `_adapt` freshness, overload, camp | engine.py | 1.2 − F/120 (0.4-1.1); 2.5 above 1.1 × tol; × 1.08 | UNLABELLED (game assumption) | Replaced |
-| `_adapt` room, facility, fade | engine.py | /30 (0.04-1); 0.82 + 0.18 × level; dose/0.35; skills 10-99 | UNLABELLED (game assumption) | Replaced |
-| crew cohesion gain | engine.py | + 16 + 5 × coaching per race, cap 100 | UNLABELLED (game assumption) | Never decays |
-| crew cohesion factor | engine.py | 0.94 + 0.09 × cohesion/100 | UNLABELLED (game assumption) | |
+| crew cohesion gain | engine.py | + 16 + 5 × coaching per race, cap 100 | UNLABELLED (game assumption) | Never decays. Its effect is `physiology.cohesion_factor` |
 | medal morale | engine.py | + (5 − place) | UNLABELLED (game assumption) | |
 | reputation from points | engine.py | 0.06 × (earned − share) | UNLABELLED (game assumption) | |
 | not-raced morale | engine.py | − 3 | UNLABELLED (game assumption) | |
-| old progression | engine.py | 2 heats, 1-3 to final, 4-7 to semi | UNLABELLED (official rule, simplified ICF system A) | Replaced by `competition.run_progression` |
-| race day form | engine.py | N(0, 1.3) | UNLABELLED (game assumption) | |
-| race fitness and form | engine.py | 0.0006 × (CTL 20-160 − 90); 0.0011 × TSB (−30 to 25) | UNLABELLED (game assumption) | |
-| race tiredness and morale | engine.py | 1 − (F − 18)/450; 0.93 + morale/1000 (up to about 7 %) | UNLABELLED (game assumption) | |
-| boats facility | engine.py | + 0.4 % per level | UNLABELLED (game assumption) | |
-| race noise, reference score | engine.py | N(0, 1.6); 98 | UNLABELLED (game assumption) | |
+| old progression | engine.py | 2 heats, 1-3 to final, 4-7 to semi | UNLABELLED (official rule, simplified ICF system A) | Replaced by `competition.run_progression` when wired in |
 | capsize and DNF | engine.py | 0.006 × condition × wobble (technique below 70) × 0.4 crews; 0.004 at 200 m | UNLABELLED (game assumption) | |
 | race fatigue | engine.py | K1 1000 3.2, K1 200 1.6, others 2.4 | UNLABELLED (game assumption) | |
 | selection rewards | engine.py | reputation + 0.8, morale + 8 | UNLABELLED (game assumption) | |
@@ -416,5 +413,4 @@ replaced at integration, but the economy, morale, scouting and season rules will
 | champion prize | engine.py | 6000, reputation + 6 | UNLABELLED (game assumption) | |
 | retirement | engine.py | 32: 0.2, 33: 0.4, 34: 0.65, 35+: 1 | UNLABELLED (game assumption) | |
 | youth academy | engine.py | ages 16, 16, 17; + 3 potential per scouting level | UNLABELLED (game assumption) | |
-| ageing | engine.py | from 30: (age − 29) × 0.8 × sprint 1.4 / strength 1.0 / endurance 0.6 | UNLABELLED (game assumption) | Replaced by adaptation `AGEING` |
-| decision caps | engine.py | 5 upgrades read, names cut to 30 characters, 8 problems shown, 6 dropped names | structural | Input sanitising |
+| decision caps | engine.py | 5 upgrades read, 200 tests read, names cut to 30 characters, 8 problems shown, 6 dropped names | structural | Input sanitising |

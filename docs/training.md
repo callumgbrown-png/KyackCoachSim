@@ -1,10 +1,16 @@
 # training.py and monitoring.py
 
-Exact reference for the training model (`training.py`, 252 lines) and the unconnected coach-observation
-helpers (`monitoring.py`, 84 lines). One turn is one week. Line numbers are written `training.py:<line>`
-and `monitoring.py:<line>`. Every number in the examples below was produced by running the code.
+Exact reference for the training model (`training.py`). One turn is one week. Line numbers are written
+`training.py:<line>`. Every number in the examples below was produced by running the code. Line numbers and
+some examples date from before the stage 1 integration and may be a few lines off.
 
-How the engine uses these results (skill gains, illness, morale, racing) is in [engine.md](engine.md).
+`monitoring.py` (what a coach can measure) is now wired into the engine and documented in
+[measurement.md](measurement.md); section 14 below only says how it uses this module.
+
+How the engine uses these results (adaptation, health, morale, measurement, racing) is in
+[engine.md](engine.md). The 4 stimulus kinds below (endurance, sprint, technique, strength) are no longer
+skills: `adaptation.dose_from_week` turns them into doses for CP, W', peak power and technique
+(see [adaptation.md](adaptation.md)).
 How the constants reach the coaches' rules text is in [ai-and-bots.md](ai-and-bots.md). The tests that
 cover this file are in [report-and-tests.md](report-and-tests.md). Open problems from the code review
 are in [review-findings.md](review-findings.md).
@@ -30,13 +36,13 @@ per 1000 training hours and the injury sites come from Gao et al. 2025; everythi
 | `MODES` | 24 | `("water", "drills", "gym")` | Allowed workout modes. |
 | `MAX_SESSION_MIN` | 25 | `180` | Longest allowed cleaned workout (minutes). |
 | `MAX_SETS` | 26 | `8` | Sets kept per workout. |
-| `MAX_WORKOUTS` | 27 | `16` | Not used in this file. The engine caps a club's library, and the workouts accepted per week, with it (`engine.py:344`, `engine.py:366`). |
+| `MAX_WORKOUTS` | 27 | `16` | Not used in this file. The engine caps a club's library, and the workouts accepted per week, with it (`engine.py:418`). |
 | `SESSIONS_PER_DAY` | 28 | `2` | Max workouts on one plan day. |
 | `LOAD_RANGE` | 29 | `(0.3, 1.4)` | Clamp for a plan's load factor. |
 | `CTL_DAYS`, `ATL_DAYS` | 30 | `42`, `7` | Time constants of the fitness and fatigue averages. |
 | `DAYS` | 31 | `("Mon", ..., "Sun")` | Illness news in the engine. |
 | `BASELINE_FLOOR` | 32 | `150.0` | Lowest baseline for the load-trend ratio. |
-| `DOSE` | 35 | `{"endurance": 130, "sprint": 10, "technique": 82, "strength": 58}` | Not used in this file. Weekly stimulus minutes that make one dose; the engine divides `week["stimulus"]` by it (`engine.py:436`). |
+| `DOSE` | 35 | `{"endurance": 130, "sprint": 10, "technique": 82, "strength": 58}` | Not used in this file. Weekly stimulus minutes that make one dose: `adaptation.raw_dose` divides `week["stimulus"]` by it, then mixes the four into CP, W', peak-power and technique doses (`DOSE_MIX`). Also shown in the coaches' rules text. |
 | `GYM_ZONE` | 37 | `{1: 0.45, 2: 0.7, 3: 1.0, 4: 1.15}` | Strength stimulus per gym minute by zone. |
 | `INJURY_PER_1000H` | 40 | `{"M": 0.74, "W": 1.02}` | Base injury rate per 1000 training hours (Gao 2025). |
 | `INJURY_SITES` | 42-45 | men: lower back 27.1, shoulder 20.8, knee 14.6, wrist 8.0; women: lower back 18.9, shoulder 15.6, wrist 12.2, knee 7.0 (percent) | `injury_site`. |
@@ -45,7 +51,7 @@ per 1000 training hours and the injury sites come from Gao et al. 2025; everythi
 | `SEX_LOAD` | 147 | `{"M": 1.0, "W": trimp_rate(0.65, "W") / trimp_rate(0.65, "M")}` = 1.14221 | Scales women's tolerance. |
 
 Engine constants that matter here but live in `engine.py`: `START_LOAD = 100.0` (initial CTL and ATL;
-initial weekly history `[700.0] * 3`, `engine.py:61`, `engine.py:185`) and facility levels 1 to `MAX_LEVEL = 5`.
+initial weekly history `[700.0] * 3`, `engine.py:65`, `engine.py:222`) and facility levels 1 to `MAX_LEVEL = 5`.
 
 ---
 
@@ -65,7 +71,7 @@ initial weekly history `[700.0] * 3`, `engine.py:61`, `engine.py:185`) and facil
 
 Key order is `mode, warmup_min, sets, cooldown_min`. Integer inputs stay `int` (`round(15, 1)` returns `15`).
 Any other keys are dropped. The engine stores these in `club["library"]` keyed by workout name; names are
-cleaned by the engine (`engine.py:345-347`: cut to 30 characters, stripped, not empty, not `"rest"`, no `"+"`).
+cleaned by the engine (`engine.py:419-421`: cut to 30 characters, stripped, not empty, not `"rest"`, no `"+"`).
 
 ### Plan (after `clean_plan`)
 
@@ -79,8 +85,9 @@ Raw input form: `{"week": [7 strings], "load": number}`, where a day string is `
 
 ### `done`
 
-A list of 7 lists of booleans, one per planned session (`done[d][i]`). The engine sets every entry to
-`not out`, then sets the rest of the week to False when an athlete falls ill (`engine.py:385-397`).
+7 rows of 2 booleans, one per session slot (`done[d][i]`); `None` means all done (`ALL_DONE`), and
+`NONE_DONE` means nothing happened. The engine builds it with `life.done_matrix` (timetable, exams, trust,
+fatigue), `health.restricted_done` for an injured athlete, or `NONE_DONE` for an ill one.
 
 ---
 
@@ -188,7 +195,7 @@ warm-ups count as Z1.
 | Rests at 0.50 | 5 x 2 = 10 | 8.357 | 9.911 |
 | **Total** | 59 | **100.426** | **112.084** |
 
-The woman gets 11.6% more TRIMP for the same session. The engine's default library (`engine.py:63-70`):
+The woman gets 11.6% more TRIMP for the same session. The engine's default library (`engine.py:67-74`):
 
 | Workout | Minutes | TRIMP men | TRIMP women | women / men |
 |---|---|---|---|---|
@@ -273,7 +280,7 @@ Returns `(plan, problems)`, where `problems` is a list of strings.
 ## 10. `simulate_week(plan, library, gender, ctl, atl, history, done, atl_days=ATL_DAYS)` (`training.py:174-216`)
 
 Runs 7 days. `plan` must already be cleaned and every name must be in `library` (a missing name raises
-`KeyError`; the engine prunes plans when it drops library workouts, `engine.py:369-371`). `done` must have the
+`KeyError`; the engine prunes plans when it drops library workouts, `engine.py:443-445`). `done` must have the
 same shape as `plan["week"]`.
 
 1. `k_ctl = 1 - exp(-1/42) = 0.0235283`, `k_atl = 1 - exp(-1/atl_days)` (`0.1331221` for 7 days).
@@ -321,7 +328,8 @@ starting state (CTL = ATL = 100, history `[700, 700, 700]`, `atl_days = 7`):
 | gym / sprint minutes | 60 / 0 | 60 / 0 |
 | stimulus | endurance 117, sprint 0, technique 111, strength 64.5 | the same |
 
-The day-by-day CTL and ATL are in [engine.md](engine.md#worked-example-one-simulated-week). With age 20 and
+This is a man and woman who do every session; [engine.md](engine.md#worked-example-one-simulated-week) shows
+the same plan with a real timetable. With age 20 and
 physio 1: tolerance 123.0 (man) / 140.49 (woman), `fatigue_index` 0 for both, `injury_risk` at fragility 1.0
 0.003503 / 0.004828.
 
@@ -386,81 +394,37 @@ ratio 1.6, mean daily 150, tolerance 123, 40 sprint and 300 gym minutes): 0.0457
 
 Details are in [engine.md](engine.md); the call sites are:
 
-- `engine.py:153` cleans `DEFAULT_LIBRARY` with `clean_workout` for every club.
-- `engine.py:344-373` (`_programme`): takes at most `MAX_WORKOUTS` new workouts, cleans them, cleans each
-  athlete's plan with `clean_plan` against the merged library, then cuts the library to 16 (in use first).
-- `engine.py:380-401` (`_training`): athletes without a plan use `clean_plan(DEFAULT_PLAN, library)`; `done`
-  is all False for unavailable athletes and False from the illness day on; then
-  `simulate_week(plan, library, gender, ctl, atl, weeks, done, atl_days=ATL_DAYS - 0.25 * (physio - 1))`.
-  **Physio shortens the fatigue time constant**: 7.0, 6.75, 6.5, 6.25, 6.0 days, so `k_atl` = 0.13312,
-  0.13770, 0.14260, 0.14786, 0.15352. CTL is not adjusted.
-- `engine.py:386`, `engine.py:403`, `engine.py:414`: `tolerance`, `fatigue_index` and one `injury_risk`
-  roll per week; `injury_length` and `injury_site` set the injury.
-- `engine.py:433-436` (`_adapt`): `mean_daily / tol` and `stimulus / DOSE`.
-- `engine.py:569`, `engine.py:600-601`: race rounds add `RACE_TRIMP * (1 - exp(-1/CTL_DAYS))` to CTL and
-  `RACE_TRIMP * (1 - exp(-1/ATL_DAYS))` to ATL, using the unadjusted 7 days.
-- `engine.py:205`, `engine.py:272-273` and `run.py:50-51` show `tolerance`, `duration` and `trimp` (men and
-  women) in observations and reports.
+- `__init__` cleans `DEFAULT_LIBRARY` with `clean_workout` for every club.
+- `_programme`: takes at most `MAX_WORKOUTS` new workouts, cleans them, cleans each athlete's plan with
+  `clean_plan` against the merged library, then cuts the library to 16 (in use first).
+- `_training`: athletes without a plan use `clean_plan(DEFAULT_PLAN, library)`; `done` comes from
+  `life.done_matrix`, `health.restricted_done` or `NONE_DONE`; an injured athlete runs at load x 0.5 and an
+  athlete on a return ramp at load x 0.5 or 0.75. Then
+  `simulate_week(run, library, gender, ctl, atl, weeks, done, atl_days=(ATL_DAYS - 0.25 * (physio - 1)) / recovery)`.
+  **Physio and the hidden recovery trait (0.7-1.3) shorten the fatigue time constant**. CTL is not adjusted.
+- `_training`: `tolerance` and `fatigue_index` every week. `injury_risk` is no longer called: injuries and
+  niggles come from `health.health_week`, which reuses the same load terms and `injury_site` /
+  `injury_length`.
+- `_adapt`: `adaptation.dose_from_week(week)` reads `week["stimulus"]` and `week["minutes"]`.
+- `_add_load` (tests and race rounds) adds `TRIMP * (1 - exp(-1/CTL_DAYS))` to CTL and
+  `TRIMP * (1 - exp(-1/ATL_DAYS))` to ATL, using the unadjusted 7 days.
+- `observation`, `run.py` and the report show `tolerance`, `duration` and `trimp` (men and women).
 
 ---
 
 ## 14. monitoring.py
 
-**Nothing imports `monitoring.py`** (no `.py` file has `import monitoring` or `from monitoring`). It
-imports only `clamp` from `training` (`monitoring.py:7`). It reads athlete keys that the engine does not
-create: `trust`, `reticence`, `niggle` (`check_in`), `ill` (`morning_hr`), `lever` and `press_ratio`
-(`bench_numbers`). Run on an engine athlete, `check_in` raises `KeyError: 'trust'`, `morning_hr`
-`KeyError: 'ill'` and `bench_numbers` `KeyError: 'lever'`. `zone_bpm` and `technique_view` now work,
-because the engine creates `max_hr`, `rest_hr` and `technique` (seed 3 athlete A1, max 205, rest 55:
-Z1 `[130, 145]` ... Z5 `[190, 205]`).
+Wired into the engine and documented in [measurement.md](measurement.md). It reads `training.py` for:
 
-Source, per its docstring (`monitoring.py:1-6`): the wellness score and its two warning levels come from the
-author's Kayak Coaching Toolkit; everything else is a game assumption.
+- `simulate_week` results: `World._measure` passes the week's result to `monitoring.weekly_observation`, which
+  turns each done session into a logged session with minutes, RPE and a **measured** heart rate and TRIMP
+  (with the athlete's hidden zone offsets), and keeps a measured CTL/ATL from those numbers.
+- `clamp`, `duration`, `trimp_rate`, `CTL_DAYS` and `ATL_DAYS` for the logged minutes, the measured TRIMP and
+  the measured CTL/ATL.
 
-### Constants
-
-| Name | Line | Value |
-|---|---|---|
-| `HR_BANDS` | 9 | Z1-Z5 as HRR ranges `(.50, .60) ... (.90, 1.00)`. Their mid-points equal `training.ZONES` 1-5, but the values are written twice, not shared. |
-| `TESTS` | 10-14 | Descriptions of `tt200`, `tt1000`, `strength`. Not used. |
-| `TEST_TRIMP` | 15 | `{"tt200": 12.0, "tt1000": 22.0, "strength": 20.0}`. Not used. |
-| `TEST_HISTORY` | 16 | `4`. Not used. |
-
-### Functions
-
-`rng` is a `random.Random`; `a` is an athlete dict.
-
-- `wellness_score(sleep, fatigue, soreness, stress, mood)` (`monitoring.py:19-22`):
-  `round(((sleep-1)*25 + (5-fatigue)*25 + (5-soreness)*25 + (5-stress)*25 + (mood-1)*25) / 5)`. Items are
-  meant to be 1-5, giving 0-100, but inputs are not checked (`(9, 0, 0, 0, 9) -> 155`). All best 100, all
-  worst 0, all 3 50, `(4, 2, 3, 2, 4) -> 70`.
-- `wellness_status(score)` (`monitoring.py:25-30`): `<= 40` "Coach check-in recommended", `<= 60` "Review
-  before key intensity", else "OK".
-- `_rating(value)` (`monitoring.py:33-34`): `int(clamp(round(value), 1, 5))`.
-- `check_in(rng, a, exam_week)` (`monitoring.py:37-53`): weekly self-report.
-  `hiding = max(0, (60 - trust) / 60) * reticence`. True levels: fatigue `1.6 + fatigue/20`; soreness
-  `1.5 + max(0, atl - 60)/35 + (1.4 if niggle) + (1.8 if injured)`; stress `2.0 + (1.6 if exam_week) +
-  max(0, 55 - morale)/18`; sleep `4.1 - fatigue/40 - (0.8 if exam_week)`; mood `1.2 + morale/23 -
-  fatigue/60`. Reported: each plus `gauss(0, 0.5)`, with fatigue `- hiding`, soreness `- 1.3 * hiding`,
-  mood `+ 0.5 * hiding`, then `_rating`. Draw order: sleep, fatigue, soreness, stress, mood. Returns the 5
-  items plus `score` and `status`. At the engine's starting ATL of 100 the `atl - 60` term alone adds
-  1.14 to every athlete's true soreness.
-- `morning_hr(rng, a)` (`monitoring.py:56-58`): `round(rest_hr + max(0, fatigue - 35)/9 + (5 if ill) +
-  gauss(0, 1.8))`.
-- `zone_bpm(a)` (`monitoring.py:61-64`): `{"Z1": [lo, hi], ... "Z5"}` with
-  `round(rest_hr + band * (max_hr - rest_hr))`. Rest 50, max 200 gives Z1 `[125, 140]` ... Z5 `[185, 200]`.
-  No Z6.
-- `session_rpe(rng, mean_hrr, minutes, fatigue)` (`monitoring.py:67-69`):
-  `round(clamp(10*mean_hrr - 3.6 + minutes/60 + fatigue/30 + gauss(0, 0.6), 1, 10), 1)`.
-- `bench_numbers(rng, a)` (`monitoring.py:72-79`): `growth = clamp(0.8 + (age-16)*0.05, 0.8, 1.0)`;
-  pull = `(35 + strength)` (men) or `(22 + 0.68 * strength)` (women), times `growth * lever`; press =
-  `pull * (0.97 men / 0.82 women) * press_ratio`. Each reported as `round(x * gauss(1, 0.025) / 2.5) * 2.5`.
-- `technique_view(rng, a, coaching_level)` (`monitoring.py:82-84`):
-  `int(clamp(round(technique/10 + gauss(0, 1.2 - 0.18*coaching_level)), 1, 10))`. Noise SD 1.02 at level 1,
-  0.30 at level 5.
+The coach never sees the true TRIMP, CTL or ATL of this module; only the measured versions.
 
 ---
-
 ## 15. Quirks and known issues
 
 All verified by running the code.
@@ -474,8 +438,9 @@ All verified by running the code.
    slightly more and hard work slightly less.
 3. **Return from injury reads as a spike.** Three zero weeks leave history `[0, 0, 0]`; the next week's
    baseline becomes the 150 floor, so a normal week reads as ratio 5.4 and an injury risk of 0.18 (man) or
-   the 0.25 cap (woman) at fragility 1.0 (section 10). The rules text warns about this; there is no
-   return-to-training ramp (review item 3).
+   the 0.25 cap (woman) at fragility 1.0 (section 10). `injury_risk` itself still does this, but the engine
+   no longer calls it: `health.py` judges a return against the usual week before the absence and ramps
+   volume back (review item 3 fixed there).
 4. **The starting history is not gender-scaled.** `[700] * 3` for everyone, so the same plan gives a woman a
    higher first-week ratio than a man (section 10).
 5. **Zones and reps are truncated, not rounded** (`int()` after clamping): zone 3.9 -> 3, reps 2.7 -> 2.
@@ -489,9 +454,8 @@ All verified by running the code.
 11. **`clean_plan` problems are not de-duplicated** and `"Rest"` (capital R) is reported as unknown.
     Unknown names are removed before the 2-per-day cut, so they never take a session slot.
 12. **`tolerance` is not clamped** and goes down for ages under 16 (81 at 14).
-13. **Race load bypasses the physio adjustment** (`engine.py:569` uses `ATL_DAYS`, not the physio value).
+13. **Race and test load bypass the physio and recovery adjustment** (`engine._add_load` uses `ATL_DAYS`).
 14. **Drills ignore the zone for skill stimulus.** Every drills minute gives technique 1.6 and endurance 0.3
     whatever its zone (Z1-Z3); the zone only changes TRIMP. Gym zone does change strength (`GYM_ZONE`).
-15. **monitoring.py is dead code**: not imported, reads 6 athlete keys the engine never creates, `TESTS`,
-    `TEST_TRIMP` and `TEST_HISTORY` are unused, `wellness_score` does not validate its inputs, and
-    `HR_BANDS` duplicates `training.ZONES`.
+15. **`monitoring.HR_BANDS` duplicates `training.ZONES`** (the values are written twice). monitoring.py is no
+    longer dead code: the engine imports it (see [measurement.md](measurement.md)).

@@ -1,7 +1,7 @@
 # adaptation.py: dose-response adaptation of capacities
 
-Phase 2, item C of [realism-plan.md](realism-plan.md). **Standalone: not wired into `engine.py` yet.**
-It replaces the old rule (`PHASE_GAIN` by calendar phase plus a flat `DETRAIN`). The body now follows
+Phase 2, item C of [realism-plan.md](realism-plan.md). **Wired into `engine.py`** (`World._template`, `World._adapt`,
+`World.race_caps`; see [engine.md](engine.md)). It replaces the old rule (`PHASE_GAIN` by calendar phase plus a flat `DETRAIN`). The body now follows
 the training, not the calendar. Run `python3 adaptation.py` to print the calibration table, or
 `python3 adaptation.py --fit` to refit every constant (about 6 s). Tests:
 `python3 -m unittest -q test_adaptation` (25 tests, about 3 s).

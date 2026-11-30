@@ -246,11 +246,12 @@ def maturity_offset(a):
 # ---------------------------------------------------------------- weekly record and coach view
 def weekly_observation(rng, a, week_no, week_result, prev=None, exam_week=False, tests=(),
                        coaching_level=1, rate_technique=False, library=None, load=1.0,
-                       start_load=55.0):
+                       start_load=55.0, extra_load=None):
     """Everything measured about one athlete in one week: a history record of measurements only.
 
     tests: test kinds run this week, each as (day, kind). Their TEST_TRIMP goes into measured load
-    (the engine must add the true test load and use up the slot). Draw order is fixed: sessions,
+    (the engine must add the true test load and use up the slot). extra_load: {day: TRIMP} of other
+    recorded load outside the plan (races). Draw order is fixed: sessions,
     check-in, morning HR, tests, technique.
     """
     log = session_log(rng, a, week_result, library, load)
@@ -258,7 +259,7 @@ def weekly_observation(rng, a, week_no, week_result, prev=None, exam_week=False,
     rec = {"wk": week_no, "log": log, "well": well["score"], "status": well["status"],
            "items": {k: well[k] for k in ("sleep", "fatigue", "soreness", "stress", "mood")},
            "mhr": morning_hr(rng, a), "tests": [], "tech": None}
-    extra = {}
+    extra = dict(extra_load or {})
     for day, kind in tests:
         res = run_test(rng, a, kind)
         if res is not None:

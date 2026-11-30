@@ -7,7 +7,12 @@ Written by a planning agent from this repository's docs and research notes. Cita
 ## Status (30 Nov 2026)
 
 **Built.** The weekly engine (Phase 0) is done and merged on `main`. On branch `realism`, six items are
-built as standalone modules with their own tests and docs. None is wired into `engine.py` yet.
+built as modules with their own tests and docs. **Stage 1 integration is done:** items A-E are wired into
+`engine.py` (see [engine.md](engine.md)). Athletes have hidden physiology and start at equilibrium; the
+training actually done drives adaptation; attendance follows timetables, exams, trust and fatigue; health
+comes from `health.py`; races are timed by `physiology.race_time`; coaches and bots see measurements only
+and can order tests. The rules text and the bots were rewritten for this; `test_sim.py` is being updated.
+Item F (`competition.py`) is not wired in.
 
 | Item | Module | Doc | Plan phase |
 |---|---|---|---|
@@ -18,20 +23,35 @@ built as standalone modules with their own tests and docs. None is wired into `e
 | E life (school, university, work, exams, compliance) | `life.py` | [health-and-life.md](health-and-life.md) | 4 |
 | F competition (calendar, ICF progression, selection) | `competition.py` | [competition.md](competition.md) | 5 |
 
-**Still to do.**
-1. Integration, in stages: wire A-F into `engine.py`, then update the rules text, bots and tests after
-   each stage. Several items must be settled first (see [still-unrealistic.md](still-unrealistic.md),
-   "Integration problems"): three different week-1 dates, two owners of the responder factor `k`, and
-   starting capacities that are not at equilibrium with the adaptation ceilings.
-2. Calibration: the `calibrate.py` harness and [calibration.md](calibration.md) (in progress). Each
-   module has checked its own rows (see the table below). The whole game has not been checked yet.
-3. Crews (item G, Phase 6): pairwise cohesion, decay and seat roles. Not started.
-4. Final suites: the 1000-seed fairness and exploit tests.
-5. The first real AI match.
-6. The blind review of 10 simulated athlete seasons by a real coach.
+**First checks after stage 1** (demo games, `balanced` bot as the baseline; not calibration):
 
-Every constant is now listed with its label in [constants.md](constants.md). 74 of 315 have no label,
-57 of them in `engine.py`. The written list of what is still unrealistic is
+| Check | Result |
+|---|---|
+| Maximum load all season beats `balanced` | 2 of 10 games |
+| No taper beats `balanced` | 0 of 10 games |
+| Mirror check | 6 of 10 games, mean gap -5 points |
+| 100-seed mirror check | pending |
+| Bot training volume | about 6.6-7.1 h per athlete-week over the whole season (juniors, off-season and missed sessions included) |
+| Health per club per season | about 2-4 injuries and 7-9 illnesses |
+| Winning men's K1 500 | about 100-105 s on most seeds (up to about 112 s in a headwind or chop); the best starting senior man does about 99-103 s fully rested on flat water |
+| Largest prompt | about 19,900 characters (seeds 5, 11, 1 and 7) against the 20,000 target |
+
+**Still to do.**
+1. Calibration harness (Phase 1): `calibrate.py` and `calibration.md` (neither written yet). Each module has
+   checked its own rows (see the table below); the whole game has not been checked yet. `STANDARD` and
+   `PHYSIO_POTENTIAL` were set by eye and need it most.
+2. Competition (stage 2 integration): ICF heats and semi-finals with rest between rounds through
+   `competition.py`, and the British calendar. One week-1 rule for the engine, `life.py` and
+   `competition.py`.
+3. Crews (item G, Phase 6): pairwise crew cohesion, decay and seat roles. Not started.
+4. Docs: keep the module pages in step with the engine (line numbers and examples in
+   [training.md](training.md) date from before stage 1).
+5. Final suites: the 1000-seed fairness and exploit tests.
+6. The first real AI match.
+7. The blind review of 10 simulated athlete seasons by a real coach.
+
+Every constant is now listed with its label in [constants.md](constants.md). 60 of 308 have no label,
+43 of them in `engine.py`. The written list of what is still unrealistic is
 [still-unrealistic.md](still-unrealistic.md).
 
 ### Changes the module agents made to the spec, and why
@@ -57,8 +77,7 @@ Every constant is now listed with its label in [constants.md](constants.md). 74 
 ## Biggest gaps, most damaging first
 
 1. **Coaches see the hidden truth.** Observations show exact skills, fatigue and load tolerance.
-   Real coaches infer them from logs, heart rate, effort ratings and tests. *(Built in item A, not yet
-   wired in.)*
+   Real coaches infer them from logs, heart rate, effort ratings and tests. *(Built in item A; wired in.)*
 2. **The body follows the calendar.** Skill gains are multiplied by a time-of-year factor, so the
    same session builds less endurance in summer. Detraining is a flat guess. *(Built in item C.)*
 3. **Race speed is not physiology.** A linear formula on a weighted skill score; no energy systems,
@@ -95,8 +114,8 @@ percentages, see evidence.md item 6). *(Built: items B and C.)*
 **Phase 3: what the coach sees** (can run alongside Phase 2). Wire in `monitoring.py`: session log
 (planned vs done, minutes, session RPE, TRIMP measured from realistic heart-rate error), wellness
 check-ins, morning heart rate, coach's technique rating, and tests as a decision (time trials and
-gym tests with noise). Remove exact skills. Bots must use the same measurements. *(Built: item A. Not
-wired in, so exact skills are still shown.)*
+gym tests with noise). Remove exact skills. Bots must use the same measurements. *(Built: item A. Wired
+in at stage 1; exact skills are gone.)*
 
 **Phase 4: health and availability.** Renormalise injury risk so a reference programme hits the
 Gao 2025 rates; niggles that warn before injuries; site-specific restrictions and a 50-75-100%
@@ -158,7 +177,7 @@ averages and ranges, not real individuals. The full list, with the data that wou
 [still-unrealistic.md](still-unrealistic.md).
 
 **Done means:** every calibration row passes; every constant is labelled as published, official
-rule or game assumption ([constants.md](constants.md): 74 unlabelled so far); leak, replay, fairness and
+rule or game assumption ([constants.md](constants.md): 60 unlabelled so far); leak, replay, fairness and
 exploit tests pass; the toolkit formulas match the toolkit exactly; a real coach reviews 10 random
 simulated athlete seasons blind and finds them plausible; and a written list of what is still
 unrealistic ([still-unrealistic.md](still-unrealistic.md)).

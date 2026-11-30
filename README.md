@@ -11,12 +11,31 @@ clubs that follow fixed rules. Python 3.12, standard library only.
   April, crew selection at the end of May, National Championships in early September).
 - 8 clubs with 20 paddlers each (10 men, 10 women). No transfers.
 - Men's and women's K1, K2 and K4 races, with heats, a semi-final and a final.
-- Senior and junior (under 18) national places, 2 per event, with a performance standard.
-- Coaches write structured workouts and a weekly plan for each paddler.
-- Load uses Banister TRIMP, with daily fitness, fatigue and form. Injury rates per training hour
-  come from published kayak data.
-- `monitoring.py` (what a real coach can observe) is written but **not connected yet**.
-  Coaches currently see exact skill scores.
+- Senior and junior (under 18) national places, 2 per event, with a performance standard (senior
+  within 10% of the elite time, junior within 18%).
+- Coaches write structured workouts and a weekly plan for each paddler, and can order time trials
+  and strength tests.
+
+What is more realistic now (the realism modules are connected to the engine):
+
+- **Hidden bodies.** Each paddler has hidden physiology: aerobic power (CP), anaerobic capacity (W'),
+  peak power, technique (propulsive efficiency) and body mass, plus hidden traits (how fast they
+  respond, recover and detrain). The old 0-100 skills are gone.
+- **Training drives adaptation**, not the calendar. Each week's dose pulls each capacity towards the
+  level that dose supports; too little and it fades. The young adapt faster; ceilings fall after 30.
+- **Races are timed by a power and drag model.** Fitness-fatigue balance (so a taper helps), day form,
+  morale, crew cohesion, weather and boats all change the time. Winning men's K1 500 times are about
+  100-105 s.
+- **Real lives.** Each paddler has a school, university or work timetable and exam weeks. Sessions
+  in busy slots are missed; tired, low-trust or exam-week paddlers skip more.
+- **Health.** Niggles (shown only as soreness), injuries with site restrictions and a gradual return,
+  and illness that rises with load, monotony, winter and exams.
+- **Coaches see measurements only**: session logs with RPE and measured heart-rate TRIMP, wellness,
+  morning heart rate, staff technique ratings and the tests they order. No true fitness, fatigue or
+  morale. The rule-based clubs read the same measurements.
+
+Still a game model: the whole game has not been calibrated against real seasons yet (see
+[docs/still-unrealistic.md](docs/still-unrealistic.md)).
 
 ## Run it
 
@@ -46,7 +65,8 @@ live coaches have not been tried with the weekly format. Each match saves to `ru
 | Max heart rate spread | Zenodo open kayak test data (Donne et al. 2024) |
 | Code-run clubs' weekly training volume | Matzka et al. 2022 |
 | Selection pattern (K1 in April, crews in late May) | Paddle UK 2025 junior selection policy |
-| Using spike levels for injury risk, performance standards, points, money, skill gains, weather | Game assumptions |
+| Athlete body size, heart rates, test noise, adaptation and race-model constants | Published papers, lab data and fitted values: see [docs/constants.md](docs/constants.md) |
+| Using spike levels for injury risk, performance standards, potential mapping, points, money, weather | Game assumptions |
 
 See [docs/research.md](docs/research.md) for the details and [docs/realism-plan.md](docs/realism-plan.md)
 for what comes next.

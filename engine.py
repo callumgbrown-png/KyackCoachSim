@@ -9,6 +9,12 @@ import math
 import random
 from datetime import date, timedelta
 
+import adaptation as ad
+import athletes as ath
+import health
+import life as lf
+import monitoring as mon
+import physiology as ph
 import training as tr
 
 TURNS_PER_SEASON = 52
@@ -50,15 +56,10 @@ CALENDAR = {w: (f"week {w} ({week_info(1, w)[0]:%d %b})", week_info(1, w)[2],
                 MEETS[w][0] if w in MEETS else None, MEETS[w][1] if w in MEETS else None)
             for w in range(1, TURNS_PER_SEASON + 1)}
 
-SKILLS = ("sprint", "endurance", "technique", "strength")
-PHASE_GAIN = {  # how well each skill responds at that time of year (game assumption; plan phase 2 removes it)
-    "winter": {"sprint": 0.7, "endurance": 1.25, "technique": 1.0, "strength": 1.3},
-    "spring": {"sprint": 1.05, "endurance": 1.05, "technique": 1.15, "strength": 0.95},
-    "summer": {"sprint": 1.25, "endurance": 0.85, "technique": 1.05, "strength": 0.75},
-    "off-season": {"sprint": 0.75, "endurance": 0.85, "technique": 0.9, "strength": 0.85},
-}
-WEEK_GAIN = 0.5                                   # largest weekly gain in skill points
-DETRAIN = {"sprint": 0.25, "endurance": 0.25, "technique": 0.05, "strength": 0.2}  # per week with no stimulus
+# The old 0-100 skills (sprint, endurance, technique, strength) are gone. Each athlete now has hidden
+# physiological capacities (physiology.Capacities: cp, wprime, fmax, eff, mass_kg) that change with the
+# training actually done (adaptation.py), and races are timed by the race model (physiology.race_time).
+# Training phases below are calendar labels only: they no longer change how the body adapts.
 # Race load per round, including warm-up and cool-down (game assumption).
 RACE_TRIMP = {"K1_1000": 45.0, "K4_500": 35.0, "K1_500": 35.0, "K2_500": 35.0, "K1_200": 28.0}
 START_LOAD = 100.0                                # starting daily-load fitness and fatigue
@@ -73,25 +74,39 @@ DEFAULT_LIBRARY = {
 }
 DEFAULT_PLAN = {"week": ["gym", "steady", "rest", "drills", "gym", "steady", "rest"], "load": 1.0}
 GENDERS = {"M": "Men's", "W": "Women's"}
-# boat class: crew size, weights (sprint, endurance, technique, strength), elite time in seconds (men, women)
+# boat class: crew size, elite reference time in seconds (men, women). The race model's drag constants
+# are fitted to these times (physiology.DRAG); they are also the base of the national-team standard.
 BOATS = {
-    "K1_1000": (1, (0.10, 0.50, 0.25, 0.15), (207.0, 232.0)),
-    "K4_500": (4, (0.25, 0.25, 0.35, 0.15), (79.5, 91.0)),
-    "K1_500": (1, (0.25, 0.30, 0.25, 0.20), (97.0, 109.0)),
-    "K2_500": (2, (0.25, 0.25, 0.35, 0.15), (88.0, 99.0)),
-    "K1_200": (1, (0.45, 0.05, 0.20, 0.30), (34.5, 39.5)),
+    "K1_1000": (1, (207.0, 232.0)),
+    "K4_500": (4, (79.5, 91.0)),
+    "K1_500": (1, (97.0, 109.0)),
+    "K2_500": (2, (88.0, 99.0)),
+    "K1_200": (1, (34.5, 39.5)),
 }
-# Time spread per boat class: a skill-60 man's K1 500 and K1 1000 match the club-level means in
-# Wang & Zhao 2023 (123.3 s and 246.8 s). The other classes are game assumptions.
-SPREAD = {"K1_1000": 0.0051, "K4_500": 0.0058, "K1_500": 0.0071, "K2_500": 0.0062, "K1_200": 0.0060}
 # Listed in race-day order: paddlers get more tired as the day goes on.
 EVENTS = {f"{g}_{b}": spec for b, spec in BOATS.items() for g in GENDERS}
-CONDITIONS = {  # time factor, extra skill weighting, capsize multiplier
-    "flat calm": (1.000, {}, 0.3),
-    "tailwind": (0.975, {"sprint": 0.08}, 0.6),
-    "headwind": (1.040, {"strength": 0.10, "endurance": 0.05}, 1.0),
-    "crosswind and chop": (1.022, {"technique": 0.15}, 3.0),
-}
+# Weather: the time effect comes from physiology.CONDITION_DRAG (fitted to these old time factors,
+# physiology.CONDITION_FACTORS). Here only the capsize multiplier (game assumption).
+CONDITIONS = {"flat calm": 0.3, "tailwind": 0.6, "headwind": 1.0, "crosswind and chop": 3.0}
+# Race day (game assumptions): each paddler's day form scales power by exp(N(0, DAY_FORM_SD)); each boat's
+# time then gets N(0, BOAT_TIME_SD) noise. Together about 1% time CV, inside the 1-2% race-to-race
+# variability of Bonetti & Hopkins 2010 (published, abstract).
+DAY_FORM_SD = 0.02
+BOAT_TIME_SD = 0.006
+MORALE_POWER = 0.02          # game assumption: power x (1 +/- 2%) from morale 40 to 100 (70 is neutral)
+BOATS_FACILITY = 0.00125     # game assumption: each boats level above 1 cuts race time 0.125% (max 0.5%)
+TRAINING_FACILITY = 0.05     # game assumption: each gym/coaching level above 1 adds 5% to the matching dose
+NATIONAL_CAMP = 1.05         # game assumption: selected paddlers' doses x1.05 until the next selection
+TECH_RANGE = (0.80, 0.20)    # eff 0.80-1.00 shown as technique 0-100 (same mapping as monitoring)
+HABITUAL_START = ad.PREV_HABITUAL   # game assumption (adaptation.py): new athletes start at equilibrium
+                                    # with 60% of the reference week, their previous year's training
+# Engine potential (40-97) -> the 0-100 potential scale of athletes.py and adaptation.py (game
+# assumption). adaptation.potential_fraction puts 90 at the elite ceiling; club paddlers should mostly
+# sit well below it: engine 40 -> 22, 97 -> 82.
+PHYSIO_POTENTIAL = (22.0, 60.0 / 57.0)
+TESTS = mon.TESTS
+LOG_WEEKS = 3                # weeks of measurement rows shown to the coach (older weeks are summarised)
+MEASURE_KEEP = 16           # weekly measurement records kept per athlete
 FORECAST_ACCURACY = 0.7
 LANES = 9
 
@@ -104,15 +119,16 @@ MAX_EVENTS_PER_ATHLETE = 3
 NATIONAL_PLACES = 2
 JUNIOR_MAX_AGE = 18
 # Performance standard: time within this share of the elite reference (game assumption; the real
-# standard is set per event by Paddle UK's panel as a % of world-leading time).
-STANDARD = {"senior": 0.24, "junior": 0.32}
+# standard is set per event by Paddle UK's panel as a % of world-leading time). Set with the race model
+# so the best seniors in the league meet it in a good race and most juniors do not.
+STANDARD = {"senior": 0.10, "junior": 0.18}
 NATIONAL_POINTS = {"senior": 8, "junior": 5}
 NATIONAL_GRANT = {"senior": 900, "junior": 500}
 
 SQUAD_AGES = (16, 17, 18, 19, 20, 21, 23, 24, 26, 30)   # one such squad of men and one of women
-FACILITIES = {"gym": "better strength and sprint training", "boats": "slightly faster boats and paddles",
-              "physio": "fewer injuries and illnesses, faster recovery",
-              "coaching": "better technique, endurance and crew training",
+FACILITIES = {"gym": "better strength and sprint training", "boats": "slightly faster boats and paddles (at most 0.5%)",
+              "physio": "fewer injuries, shorter injuries and faster recovery from fatigue",
+              "coaching": "better technique, endurance and crew training, more reliable technique ratings",
               "scouting": "stronger youth academy juniors and more accurate talent reports"}
 MAX_LEVEL = 5
 MAX_UPGRADES_PER_TURN = 1
@@ -123,6 +139,10 @@ FIRST = {"M": "Ben Dai Finn Hamish Jonas Kai Mads Oskar Rory Tomas Viktor Yusuf 
          "W": "Aoife Cara Eilidh Gwen Isla Lena Nia Petra Saoirse Una Wren Zofia Celia Elin Greta Ines".split()}
 LAST = ("Archer Brook Calloway Dunmore Ellis Ford Garvey Holm Ivers Jensen Kovac Lund Marsh Novak Orr Pike "
         "Quill Rhodes Sato Thorne Ueda Vance Weir Yates Zeller Moreau Okafor Silva Varga Keane").split()
+
+
+def physio_potential(potential):
+    return PHYSIO_POTENTIAL[0] + PHYSIO_POTENTIAL[1] * (potential - 40)
 
 
 def upgrade_cost(level):
@@ -142,13 +162,16 @@ class World:
         self.turn = 1
         self.next_id = 1
         rng = self.rng("setup")
-        templates = [(g, self._template(rng, age, g)) for g in GENDERS for age in SQUAD_AGES]
+        templates = [(g, self._template(rng, age, g, self.rng("physio", g, i)))
+                     for g in GENDERS for i, age in enumerate(SQUAD_AGES)]
         self.clubs = {}
         names = set()
         for cid, name in clubs:
             squad = []
             for i, (gender, t) in enumerate(templates):
-                squad.append(self._athlete(dict(t), gender, self.rng("name", cid, i), names))
+                a = self._athlete(json.loads(json.dumps(t)), gender, self.rng("name", cid, i), names)
+                a["life"] = self._life(self.rng("life", 1, "template", i), a["age"], 1)   # same for every club
+                squad.append(a)
             self.clubs[cid] = {"id": cid, "name": name, "money": START_MONEY, "reputation": 20.0,
                                "facilities": {f: 1 for f in FACILITIES}, "athletes": squad,
                                "points": 0, "season_points": 0, "titles": 0, "medals": [0, 0, 0],
@@ -165,17 +188,28 @@ class World:
     def rng(self, *key):
         return random.Random("|".join(str(k) for k in (self.seed,) + key))
 
-    def _template(self, rng, age, gender):
+    @staticmethod
+    def _template(rng, age, gender, physio_rng, bonus=0):
+        """A new athlete's hidden values. rng draws potential and fragility (game assumptions, same draw
+        count as before); physio_rng draws body, heart rate, capacities and adaptation traits
+        (athletes.generate_physiology). The capacities then start at equilibrium with the athlete's
+        previous training (HABITUAL_START), so the first weeks show no artificial jump or slump."""
         base = 36 + min(age - 16, 9) * 2.3
         t = {"age": age}
-        for s in SKILLS:
-            t[s] = clamp(base + rng.gauss(0, 6), 20, 75)
-        t["potential"] = clamp(max(t[s] for s in SKILLS) + rng.uniform(6, 36) - max(0, age - 22) * 2, 40, 97)
+        best = max(clamp(base + rng.gauss(0, 6), 20, 75) for _ in range(4))
+        t["potential"] = clamp(best + rng.uniform(6, 36) - max(0, age - 22) * 2, 40, 97)
+        t["potential"] = clamp(t["potential"] + bonus, 40, 97)   # youth academy scouting
         t["fragility"] = rng.uniform(0.6, 1.5)
-        # Max heart rate: Tanaka et al. 2001 age formula, spread from the Zenodo kayak data (SD 8.5).
-        t["max_hr"] = round(208 - 0.7 * age + rng.gauss(0, 8.5))
-        t["rest_hr"] = round(rng.uniform(48, 62) + (4 if gender == "W" else 0))   # game assumption
+        t.update(ath.generate_physiology(physio_rng, gender, age, physio_potential(t["potential"])))
+        caps = ad.initial_capacities(ad.traits_from_athlete({**t, "gender": gender}), age, HABITUAL_START,
+                                     t["mass_kg"])
+        t.update(cp=caps.cp, wprime=caps.wprime, fmax=caps.fmax, eff=caps.eff)
         return t
+
+    def _life(self, rng, age, season):
+        life = lf.make_life(rng, age, week_info(season, 1)[0])
+        life["exam_weeks"] = sorted(life["exam_weeks"])
+        return life
 
     def _athlete(self, t, gender, rng, taken):
         t["id"] = f"A{self.next_id}"
@@ -184,8 +218,10 @@ class World:
         while name in taken:
             name = f"{rng.choice(FIRST[gender])} {rng.choice(LAST)}"
         taken.add(name)
-        t.update(name=name, gender=gender, fatigue=18.0, morale=70.0, injured=0, injury=None,
-                 national=None, ctl=START_LOAD, atl=START_LOAD, weeks=[START_LOAD * 7] * 3, load_log=None)
+        t.update(name=name, gender=gender, fatigue=18.0, morale=70.0, injured=0, injury=None, niggle=False,
+                 ill=0, national=None, ctl=START_LOAD, atl=START_LOAD, weeks=[START_LOAD * 7] * 3,
+                 load_log=None, health=health.new_state(gender, t["fragility"]), measured=[], race_trimp=0.0,
+                 tests=[])
         return t
 
     # ---------------------------------------------------------------- what a club can see
@@ -198,15 +234,55 @@ class World:
         lo = clamp(a["potential"] - offset, 20, 99)
         return [round(lo), round(clamp(lo + width, 20, 99))]
 
+    @staticmethod
+    def _life_text(life, week):
+        """The athlete's timetable as a coach knows it: role, closed weekly slots, exam weeks ahead."""
+        closed = [f"{tr.DAYS[d]} {'am' if s == 0 else 'pm'}" for d in range(7) for s in range(2)
+                  if not life["slots"][d][s]]
+        weekday_am = [f"{tr.DAYS[d]} am" for d in range(5)]
+        if all(x in closed for x in weekday_am):
+            closed = ["Mon-Fri am"] + [x for x in closed if x not in weekday_am]
+        exams = [w for w in life["exam_weeks"] if w >= week]
+        text = life["role"] + (f"; busy {', '.join(closed)}" if closed else "")
+        blocks = []                          # consecutive exam weeks as ranges, e.g. 14-15, 32-34
+        for w in exams:
+            if blocks and w == blocks[-1][1] + 1:
+                blocks[-1][1] = w
+            else:
+                blocks.append([w, w])
+        if blocks:
+            text += "; exams " + ", ".join(f"{a}-{b}" if b > a else str(a) for a, b in blocks)
+        return text
+
+    @staticmethod
+    def _latest(history):
+        """Most recent result of each test and technique rating: [value, week]."""
+        out = {}
+        for rec in history:
+            for t in rec["tests"]:
+                if t["test"] == "strength":
+                    out["bench_pull_kg"] = [t["bench_pull_kg"], rec["wk"]]
+                else:
+                    out[t["test"]] = [t["time_s"], rec["wk"]]
+            if rec["tech"] is not None:
+                out["tech"] = [rec["tech"], rec["wk"]]
+        return out
+
     def _view_athlete(self, club, a):
+        """What a real coach knows: identity, body size, timetable, availability and MEASUREMENTS only
+        (session logs, RPE, measured-HR TRIMP, wellness, morning HR, tests). True capacities, fatigue,
+        morale, heart-rate limits, niggles and traits stay hidden (monitoring.HIDDEN_KEYS)."""
+        v = mon.observation_view(a, a["measured"], weeks=LOG_WEEKS)
+        h = a["health"]
         return {"id": a["id"], "name": a["name"], "gender": a["gender"], "age": a["age"],
-                **{s: round(a[s], 1) for s in SKILLS}, "potential_range": self.scouted_potential(club, a),
-                "fatigue": round(a["fatigue"]), "morale": round(a["morale"]),
-                "unavailable_weeks": a["injured"], "injury": a["injury"] if a["injured"] else None,
-                "national_team": a["national"], "max_hr": a["max_hr"], "rest_hr": a["rest_hr"],
-                "fitness_ctl": round(a["ctl"]), "fatigue_atl": round(a["atl"]), "form_tsb": round(a["ctl"] - a["atl"]),
+                "height_cm": a["height_cm"], "potential_range": self.scouted_potential(club, a),
+                "unavailable_weeks": a["injured"],
+                "injury": h["injury"]["site"] if h["injury"] else ("illness" if h["ill"] else None),
+                "return_volume": health.volume_factor_planned(h) if h["ramp"] and not a["injured"] else None,
+                "national_team": a["national"], "life": self._life_text(a["life"], min(self.turn, TURNS_PER_SEASON)),
                 "load_tolerance_per_day": round(tr.tolerance(a["age"], club["facilities"]["physio"], a["gender"])),
-                "last_week": a["load_log"]}
+                "measured_load": v.get("load"), "maturity_offset": v.get("mo"),
+                "log": v["rows"], "older": v.get("old"), "latest": self._latest(a["measured"])}
 
     @staticmethod
     def _plan_view(club, aid):
@@ -301,11 +377,8 @@ class World:
         if self.turn in MEETS:
             entries = {cid: self._entries(self.clubs[cid], clean[cid]) for cid in self.clubs}
             self._meet(entries)
+        self._measure()
         self._finances()
-        for c in self.clubs.values():
-            for a in c["athletes"]:
-                if a["out"]:
-                    a["injured"] = max(0, a["injured"] - 1)
         self._snapshot()
         self._advance()
         for c in self.clubs.values():
@@ -324,7 +397,10 @@ class World:
         plans = d.get("plans") if isinstance(d.get("plans"), dict) else {}
         entries = d.get("entries") if isinstance(d.get("entries"), dict) else {}
         boats = {e: [strs(b) for b in entries[e]] if isinstance(entries.get(e), list) else [] for e in EVENTS}
-        return {"workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades"))}
+        tests = d.get("tests") if isinstance(d.get("tests"), dict) else {}
+        tests = {str(k): v for k, v in list(tests.items())[:200] if isinstance(v, str) and v in TESTS}
+        return {"workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
+                "tests": tests}
 
     def _upgrades(self, clean):
         for cid, club in self.clubs.items():
@@ -377,52 +453,60 @@ class World:
                                 "Those sessions are now rest.")
 
     def _training(self, clean):
-        phase = week_info(self.season, self.turn)[2]
+        """One week of training for every athlete:
+        1. which sessions happen: illness (none), injury (only sessions the site allows, at
+           health.INJURED_LOAD), a return ramp (volume x 50/75%), otherwise the athlete's timetable,
+           exams, trust and fatigue (life.done_matrix);
+        2. training.simulate_week for load (CTL, ATL) and stimulus;
+        3. adaptation.adapt_week moves the hidden capacities towards the level this dose supports;
+        4. health.health_week rolls niggles, injuries and illness for the coming weeks."""
+        monday = week_info(self.season, self.turn)[0]
+        winter = lf.winter_factor(self.turn, monday - timedelta(days=7 * (self.turn - 1)))
         for cid, club in self.clubs.items():
             fac = club["facilities"]
             self._programme(club, clean[cid])
-            default, _ = tr.clean_plan(DEFAULT_PLAN, club["library"])
-            atl_days = tr.ATL_DAYS - 0.25 * (fac["physio"] - 1)
+            lib = club["library"]
+            default, _ = tr.clean_plan(DEFAULT_PLAN, lib)
+            atl_base = tr.ATL_DAYS - 0.25 * (fac["physio"] - 1)
             for a in club["athletes"]:
-                rng = self.rng("train", self.season, self.turn, cid, a["id"])
+                h = a["health"]
                 plan = club["plans"].get(a["id"]) or default
-                done = [[not a["out"]] * len(day) for day in plan["week"]]
+                planned_min = sum(tr.duration(lib[n]) for day in plan["week"] for n in day) * plan["load"]
+                exam = self.turn in a["life"]["exam_weeks"]
+                if h["ill"]:
+                    done, run = tr.NONE_DONE, plan
+                elif h["injury"]:
+                    done = health.restricted_done(plan, lib, h["injury"])
+                    run = {"week": plan["week"], "load": plan["load"] * health.INJURED_LOAD}
+                else:
+                    done = lf.done_matrix(self.rng("attend", self.season, self.turn, cid, a["id"]), a["life"],
+                                          self.turn, plan, a["trust"], a["fatigue"])
+                    run = {"week": plan["week"], "load": plan["load"] * health.volume_factor_planned(h)}
                 tol = tr.tolerance(a["age"], fac["physio"], a["gender"])
-                guard = 1.12 - 0.12 * fac["physio"]
-                # Illness, rolled from last week's state; the athlete misses the rest of the week.
-                if not a["out"]:
-                    last = a["load_log"] or {}
-                    mono = last.get("monotony", 1.5)
-                    chance = (0.004 * (1.6 if phase == "winter" else 1.0) * (1 + max(0.0, mono - 2.0))
-                              * (1 + a["fatigue"] / 50) * guard)
-                    if rng.random() < chance:
-                        first = rng.randint(0, 6)
-                        for d in range(first, 7):
-                            done[d] = [False] * len(done[d])
-                        a["hurt"] = "ill"
-                        club["news"].append(f"{a['name']} fell ill on {tr.DAYS[first]} and missed the rest of the week.")
-                week = tr.simulate_week(plan, club["library"], a["gender"], a["ctl"], a["atl"], a["weeks"],
-                                        done, atl_days=atl_days)
+                week = tr.simulate_week(run, lib, a["gender"], a["ctl"], a["atl"], a["weeks"], done,
+                                        atl_days=atl_base / a["recovery"])
                 a["ctl"], a["atl"], a["weeks"] = week["ctl"], week["atl"], week["history"]
                 a["fatigue"] = tr.fatigue_index(a["ctl"], a["atl"], tol)
+                a["week_result"], a["week_load"] = week, run["load"]
                 a["load_log"] = {"trimp_by_day": [round(x) for x in week["days"]],
                                  "weekly_trimp": round(week["weekly_trimp"]),
                                  "minutes": round(week["minutes"]),
                                  "sessions_missed": sum(1 for s in week["sessions"] if not s["done"]),
                                  "load_vs_prior_3_weeks": round(week["ratio"], 2),
                                  "monotony": round(week["monotony"], 1)}
-                self._adapt(a, week, phase, fac, tol)
+                a["tests"] = []
+                kind = clean[cid]["tests"].get(a["id"])
+                if kind and health.available(h):
+                    a["tests"] = [(6, kind)]
+                    self._add_load(a, mon.TEST_TRIMP[kind])
+                self._adapt(a, week, fac, tol)
+                volume = week["minutes"] / planned_min if planned_min > 0 else 0.0
+                a["health"], events = health.health_week(self.rng("health", self.season, self.turn, cid, a["id"]),
+                                                         h, week, tol, fac["physio"], volume, winter, exam)
+                self._health_news(club, a, events)
                 if a["out"]:
                     a["morale"] = clamp(a["morale"] - 1, 0, 100)
-                    continue
-                if a["hurt"] is None and rng.random() < tr.injury_risk(week, tol, a["fragility"], fac["physio"],
-                                                                      a["gender"], False):
-                    a["injured"] = tr.injury_length(rng, fac["physio"])
-                    a["injury"] = tr.injury_site(rng, a["gender"])
-                    a["hurt"] = "injured"
-                    club["news"].append(f"{a['name']}: {a['injury']} injury in training, "
-                                        f"out for {a['injured']} week(s) from next week.")
-                if a["fatigue"] > 65:
+                elif a["fatigue"] > 65:
                     a["morale"] = clamp(a["morale"] - 1.5, 0, 100)
                 elif week["monotony"] > 2.5:
                     a["morale"] = clamp(a["morale"] - 0.5, 0, 100)
@@ -430,20 +514,59 @@ class World:
                     a["morale"] = clamp(a["morale"] + (65 - a["morale"]) * 0.05, 0, 100)
 
     @staticmethod
-    def _adapt(a, week, phase, fac, tol):
-        """Skill gains from the week's work, with diminishing returns; unused skills fade."""
-        youth = clamp(1.6 - (a["age"] - 16) * 0.085, 0.2, 1.6)
-        freshness = clamp(1.2 - a["fatigue"] / 120, 0.4, 1.1)
-        overload = 1 / (1 + 2.5 * max(0.0, week["mean_daily"] / tol - 1.1))
-        camp = 1.08 if a["national"] else 1.0
-        for skill in SKILLS:
-            dose = week["stimulus"][skill] / tr.DOSE[skill]
-            facility = fac["gym"] if skill in ("strength", "sprint") else fac["coaching"]
-            room = clamp((a["potential"] - a[skill]) / 30, 0.04, 1.0)
-            gain = (WEEK_GAIN * (1 - math.exp(-dose)) * (0.82 + 0.18 * facility) * PHASE_GAIN[phase][skill]
-                    * youth * room * freshness * overload * camp)
-            fade = DETRAIN[skill] * max(0.0, 1 - dose / 0.35)
-            a[skill] = clamp(a[skill] + gain - fade, 10, 99)
+    def _health_news(club, a, events):
+        """Copy the health state to the athlete's public fields and tell the coach what a coach would hear.
+        A niggle is not announced: it shows only as soreness in the wellness check-in."""
+        h = a["health"]
+        a["injured"] = h["injury"]["weeks_left"] if h["injury"] else h["ill"]
+        a["injury"] = h["injury"]["site"] if h["injury"] else ("illness" if h["ill"] else None)
+        a["niggle"], a["ill"] = h["niggle"] is not None, h["ill"]
+        for e in events:
+            if e["type"] == "injury":
+                a["hurt"] = "injured"
+                club["news"].append(f"{a['name']}: {e['site']} injury in training, out for {e['length']} week(s) "
+                                    "from next week, then a gradual return.")
+            elif e["type"] == "illness":
+                a["hurt"] = "ill"
+                club["news"].append(f"{a['name']} is ill and will miss {e['length']} week(s) from next week.")
+
+    @staticmethod
+    def _add_load(a, trimp):
+        """One-off load (a test or a race) on top of the week, through the same CTL/ATL averages."""
+        k_ctl, k_atl = 1 - math.exp(-1 / tr.CTL_DAYS), 1 - math.exp(-1 / tr.ATL_DAYS)
+        a["ctl"] += trimp * k_ctl
+        a["atl"] += trimp * k_atl
+
+    @staticmethod
+    def _adapt(a, week, fac, tol):
+        """Move the hidden capacities with adaptation.adapt_week. Facilities and a national-team place
+        raise the matching dose (game assumptions TRAINING_FACILITY, NATIONAL_CAMP)."""
+        dose = ad.dose_from_week(week)
+        gym = 1 + TRAINING_FACILITY * (fac["gym"] - 1)
+        coach = 1 + TRAINING_FACILITY * (fac["coaching"] - 1)
+        camp = NATIONAL_CAMP if a["national"] else 1.0
+        dose = {"cp": dose["cp"] * coach * camp, "wprime": dose["wprime"] * gym * camp,
+                "fmax": dose["fmax"] * gym * camp, "eff": dose["eff"] * coach * camp}
+        fresh = ad.freshness_from_load(a["ctl"], a["atl"], tol)
+        new = ad.adapt_week(ath.capacities(a), ad.traits_from_athlete(a), dose, fresh, a["age"])
+        a.update(cp=new.cp, wprime=new.wprime, fmax=new.fmax, eff=new.eff)
+
+    def _measure(self):
+        """The week's measurements (monitoring.weekly_observation): session log with RPE and
+        measured-HR TRIMP, wellness, morning HR, any test ordered, and every 4th week a technique
+        rating. Race load is added to the measured load as recorded."""
+        for cid, club in self.clubs.items():
+            for a in club["athletes"]:
+                prev = a["measured"][-1] if a["measured"] else None
+                rec = mon.weekly_observation(
+                    self.rng("measure", self.season, self.turn, cid, a["id"]), a, self.turn, a["week_result"],
+                    prev=prev, exam_week=self.turn in a["life"]["exam_weeks"], tests=a["tests"],
+                    coaching_level=club["facilities"]["coaching"], rate_technique=self.turn % 4 == 0,
+                    library=club["library"], load=a["week_load"], start_load=START_LOAD,
+                    extra_load={RACE_WEEKDAY: a["race_trimp"]} if a["race_trimp"] else None)
+                a["measured"] = (a["measured"] + [rec])[-MEASURE_KEEP:]
+                a["race_trimp"] = 0.0
+                a.pop("week_result", None)
 
     def _entries(self, club, decision):
         """Validate meet entries: {event: [boat, boat]}."""
@@ -563,37 +686,36 @@ class World:
 
         return final + sorted((b for b in semi if b not in through), key=order) + sorted(out, key=order)
 
+    @staticmethod
+    def technique(a):
+        """True technique on a 0-100 scale from propulsive efficiency eff (hidden; same mapping as
+        monitoring.technique_view)."""
+        return clamp((a["eff"] - TECH_RANGE[0]) / TECH_RANGE[1] * 100, 0, 100)
+
+    def race_caps(self, a):
+        """An athlete's capacities on race day: the fitness-fatigue offset (adaptation.performance_
+        multiplier, so a taper helps and accumulated fatigue, including earlier rounds, hurts), day form
+        and morale scale cp, wprime and fmax."""
+        day = math.exp(self.rng("dayform", self.season, self.turn, a["id"]).gauss(0, DAY_FORM_SD))
+        morale = 1 + MORALE_POWER * clamp((a["morale"] - 70) / 30, -1, 1)
+        return ad.race_day_capacities(ath.capacities(a), ad.performance_multiplier(a["ctl"], a["atl"]) * day * morale)
+
     def _round(self, event, weather, stage, boats):
-        _, weights, elite = EVENTS[event]
-        factor, extra, capsize_mult = CONDITIONS[weather]
-        mix = {s: w + extra.get(s, 0) for s, w in zip(SKILLS, weights)}
-        total = sum(mix.values())
-        base_time = elite[0 if event[0] == "M" else 1]
-        spread = SPREAD[event[2:]]
-        k_ctl, k_atl = 1 - math.exp(-1 / tr.CTL_DAYS), 1 - math.exp(-1 / tr.ATL_DAYS)
+        boat_class, distance = event[2:].split("_")
+        capsize_mult = CONDITIONS[weather]
         for boat in boats:
             club = self.clubs[boat["cid"]]
             crew = boat["crew"]
             size = len(crew)
-            score = 0
-            for a in crew:
-                day = self.rng("dayform", self.season, self.turn, a["id"]).gauss(0, 1.3)
-                skill = sum(a[s] * mix[s] for s in SKILLS) / total + day
-                fitness = 1 + 0.0006 * (clamp(a["ctl"], 20, 160) - 90)
-                form = 1 + 0.0011 * clamp(a["ctl"] - a["atl"], -30, 25)
-                tired = 1 - max(0.0, a["fatigue"] - 18) / 450
-                score += skill * fitness * form * tired * (0.93 + a["morale"] / 1000)
-            score /= size
-            if size > 1:
-                score *= 0.94 + 0.09 * boat["cohesion"] / 100
-            score *= 1 + 0.004 * (club["facilities"]["boats"] - 1)
+            t = ph.race_time([self.race_caps(a) for a in crew], boat_class, int(distance), event[0],
+                             cohesion=boat["cohesion"], condition=weather)
+            t /= 1 + BOATS_FACILITY * (club["facilities"]["boats"] - 1)
             rng = self.rng("race", self.season, self.turn, event, stage, boat["cid"], boat["number"])
-            score += rng.gauss(0, 1.6)
-            boat["time"] = round(base_time * factor * (1 + (98 - score) * spread), 2)
+            boat["time"] = round(t * (1 + rng.gauss(0, BOAT_TIME_SD)), 2)
             boat["tie"] = rng.random()           # seeded tie-break: equal times never favour a club
             boat["status"] = None
             boat["reached"] = stage
-            wobble = max(0, 70 - sum(a["technique"] for a in crew) / size) / 70
+            wobble = max(0, 70 - sum(self.technique(a) for a in crew) / size) / 70
             if rng.random() < 0.006 * capsize_mult * wobble * (1.0 if size == 1 else 0.4):
                 boat["status"] = "capsized"
             elif event.endswith("200") and rng.random() < 0.004:
@@ -601,15 +723,15 @@ class World:
             effort = {"K1_1000": 3.2, "K1_200": 1.6}.get(event[2:], 2.4)
             for a in crew:
                 a["fatigue"] = clamp(a["fatigue"] + effort, 0, 100)
-                a["ctl"] += RACE_TRIMP[event[2:]] * k_ctl        # racing is training load too
-                a["atl"] += RACE_TRIMP[event[2:]] * k_atl
+                self._add_load(a, RACE_TRIMP[event[2:]])        # racing is training load too
+                a["race_trimp"] += RACE_TRIMP[event[2:]]
         return sorted(boats, key=lambda b: (b["status"] is not None, b["time"], b["tie"]))
 
     def _select_national_team(self, report, selection, weather):
         """In each selecting event, the first 2 finals boats inside the performance standard take the
         senior places; the first 2 all-junior boats inside the junior standard take the junior places."""
-        factor = CONDITIONS[weather][0]
-        team = (self.national_teams[-1] if self.national_teams and self.national_teams[-1]["season"] == self.season
+        factor = ph.CONDITION_FACTORS[weather]
+        team =(self.national_teams[-1] if self.national_teams and self.national_teams[-1]["season"] == self.season
                 else None)
         if team is None:
             team = {"season": self.season, "events": {}}
@@ -620,7 +742,7 @@ class World:
         for event, lanes in report["events"].items():
             if event[2:] not in selection:
                 continue
-            elite = EVENTS[event][2][0 if event[0] == "M" else 1] * factor
+            elite = EVENTS[event][1][0 if event[0] == "M" else 1] * factor
             places = {"senior": [], "junior": []}
             finals = [x for x in lanes if x["status"] is None and x["reached"] == "final"]
             for squad in ("senior", "junior"):
@@ -694,21 +816,27 @@ class World:
                     club["athletes"][slot] = junior
                     club["plans"].pop(a["id"], None)
                     club["news"].append(f"{a['name']} retired. {junior['name']} joins from the youth academy.")
+                else:
+                    # A new school, university or work year. Original squad members draw the same
+                    # timetable in every club (keyed by slot), so no club gets an easier one by luck.
+                    a["life"] = self._life(self.rng("life", self.season, "template", slot), a["age"], self.season)
 
     def _junior(self, club, gender, slot):
         rng = self.rng("junior", self.season, club["id"], slot)
-        t = self._template(rng, rng.choice([16, 16, 17]), gender)
-        t["potential"] = clamp(t["potential"] + (club["facilities"]["scouting"] - 1) * 3, 40, 97)
+        scouting = (club["facilities"]["scouting"] - 1) * 3
+        age = rng.choice([16, 16, 17])
+        t = self._template(rng, age, gender, self.rng("junior-physio", self.season, club["id"], slot),
+                           bonus=scouting)
         taken = {a["name"] for c in self.clubs.values() for a in c["athletes"]}
-        return self._athlete(t, gender, rng, taken)
+        a = self._athlete(t, gender, rng, taken)
+        a["life"] = self._life(self.rng("life", self.season, club["id"], slot), a["age"], self.season)
+        return a
 
     @staticmethod
     def _age(a):
+        """A year older. Capacities follow on their own: adaptation.ceiling_at rises with maturation
+        below 21 and falls above 30 (adaptation.AGEING), and the weekly update clamps to it."""
         a["age"] += 1
-        if a["age"] >= 30:
-            loss = (a["age"] - 29) * 0.8
-            for skill, scale in (("sprint", 1.4), ("strength", 1.0), ("endurance", 0.6)):
-                a[skill] = clamp(a[skill] - loss * scale, 10, 99)
 
     def standings(self):
         return sorted(self.clubs.values(),

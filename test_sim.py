@@ -10,15 +10,26 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
+import adaptation as ad
+import athletes as ath
 import bots
 import coaches
 import engine
+import health
+import monitoring as mon
+import physiology as ph
 import run
 import training as tr
 import viewer
-from engine import (CONDITIONS, EVENTS, FACILITIES, FORECAST_ACCURACY, JUNIOR_MAX_AGE, MAX_NEWS, MEETS,
-                    NATIONAL_POINTS, POINTS, SKILLS, SQUAD_AGES, STANDARD, TURNS_PER_SEASON, upgrade_cost,
+from engine import (BOATS, CONDITIONS, EVENTS, FACILITIES, FORECAST_ACCURACY, JUNIOR_MAX_AGE, MAX_LEVEL, MAX_NEWS,
+                    MEETS, NATIONAL_POINTS, POINTS, SQUAD_AGES, STANDARD, TURNS_PER_SEASON, upgrade_cost,
                     week_info)
+
+CAPACITIES = ad.CAPS                       # cp, wprime, fmax, eff: the hidden capacities that replaced skills
+# The only keys a coach sees for an athlete (World._view_athlete).
+VIEW_KEYS = {"id", "name", "gender", "age", "height_cm", "potential_range", "unavailable_weeks", "injury",
+             "return_volume", "national_team", "life", "load_tolerance_per_day", "measured_load",
+             "maturity_offset", "log", "older", "latest"}
 
 
 def play(seed, seasons=1):
@@ -57,8 +68,22 @@ def clear_injuries(world):
     for club in world.clubs.values():
         for a in club["athletes"]:
             a["injured"] = 0
+            a["injury"] = None
             a["out"] = False
             a["hurt"] = None
+            a["health"]["injury"] = None
+            a["health"]["ill"] = 0
+            a["health"]["ramp"] = []
+
+
+def set_out(a, weeks, site):
+    """Put an athlete out for `weeks` more weeks, as World._health_news would after an injury or illness
+    (site "illness" for an illness)."""
+    if site == "illness":
+        a["health"]["ill"] = weeks
+    else:
+        a["health"]["injury"] = {"site": site, "length": weeks, "weeks_left": weeks, "after_niggle": False}
+    a["injured"], a["injury"] = weeks, site
 
 
 def raced_ids(meet):
@@ -72,15 +97,26 @@ class SimTests(unittest.TestCase):
 
     def test_equal_start(self):
         world = run.new_world(5, 1)
-        keys = ("gender", "age", "sprint", "endurance", "technique", "strength", "potential", "fragility")
-        squads = [[tuple(a[k] for k in keys) for a in c["athletes"]] for c in world.clubs.values()]
+        # Every hidden value (physiology, capacities, traits), the timetable and the health state are
+        # identical in every club; only ids and names differ.
+        keys = ("gender", "age", "height_cm", "potential", "fragility", "life", "health", "ctl", "atl",
+                "fatigue", "morale") + ath.HIDDEN_KEYS
+        squads = [[json.dumps([a[k] for k in keys], sort_keys=True) for a in c["athletes"]]
+                  for c in world.clubs.values()]
         self.assertTrue(all(s == squads[0] for s in squads))
+        a = world.clubs["claude"]["athletes"][0]
+        self.assertFalse({"sprint", "endurance", "technique", "strength"} & set(a))      # old skills are gone
+        for c in CAPACITIES:
+            self.assertTrue(math.isfinite(a[c]) and a[c] > 0, c)
 
     def test_hidden_information(self):
         world = run.new_world(5, 1)
-        text = json.dumps(world.observation("claude"))
+        obs = world.observation("claude")
+        text = json.dumps(obs)
         for secret in ('"potential":', "fragility", "seed"):
             self.assertNotIn(secret, text)
+        for view in obs["your_club"]["athletes"]:
+            self.assertEqual(set(view), VIEW_KEYS)
 
     def test_replay_is_exact(self):
         again = run.replay(json.loads(json.dumps(self.record)))
@@ -211,7 +247,9 @@ class SimTests(unittest.TestCase):
         before = copy.deepcopy((self.world.clubs, self.world.national_teams, self.world.results))
         obs = self.world.observation("claude")
         club = obs["your_club"]
-        club["athletes"][0]["sprint"] = -1
+        club["athletes"][0]["latest"]["tt200"] = [1, 1]
+        club["athletes"][0]["log"].append("injected")
+        club["athletes"][0]["potential_range"][0] = -1
         club["facilities"]["gym"] = 99
         club["workout_library"][next(iter(club["workout_library"]))]["sets"][0]["reps"] = 999
         club["news"].append("injected")
@@ -279,7 +317,8 @@ class NationalSelectionTests(unittest.TestCase):
         return self.world.national_teams[-1]["events"][event]
 
     def test_senior_and_junior_places(self):
-        elite = EVENTS["M_K1_500"][2][0]
+        self.assertEqual(STANDARD, {"senior": 0.10, "junior": 0.18})
+        elite = EVENTS["M_K1_500"][1][0]
         senior, junior = elite * (1 + STANDARD["senior"]), elite * (1 + STANDARD["junior"])
         self.assertLess(senior, junior)
         lanes = [self.lane("claude", 24, senior - 10), self.lane("codex", 17, senior - 8),
@@ -301,7 +340,7 @@ class NationalSelectionTests(unittest.TestCase):
         self.assertIsNone(squad[lanes[3]["crew_ids"][0]]["national"])
 
     def test_standard_can_leave_places_empty(self):
-        elite = EVENTS["M_K1_500"][2][0]
+        elite = EVENTS["M_K1_500"][1][0]
         junior = elite * (1 + STANDARD["junior"])
         lanes = [self.lane("claude", 25, junior - 1), self.lane("codex", 17, junior - 0.5),
                  self.lane("grinder", 16, junior + 1)]
@@ -310,7 +349,7 @@ class NationalSelectionTests(unittest.TestCase):
         self.assertEqual([p["club_id"] for p in places["junior"]], ["codex"])
 
     def test_one_club_can_take_both_places(self):
-        elite = EVENTS["M_K1_500"][2][0]
+        elite = EVENTS["M_K1_500"][1][0]
         lanes = [self.lane("claude", 25, elite), self.lane("claude", 25, elite + 1),
                  self.lane("codex", 25, elite + 2)]
         lanes[1]["crew_ids"] = ["other"]
@@ -411,11 +450,17 @@ class AvailabilityTests(unittest.TestCase):
         return {a["id"]: {"week": ["steady", "steady+gym", "rest", "drills", "steady", "gym", "rest"], "load": 1.0}
                 for a in athletes}
 
+    def view(self, a):
+        return next(x for x in self.world.observation("claude")["your_club"]["athletes"] if x["id"] == a["id"])
+
     def test_unavailable_athlete_neither_trains_nor_races(self):
+        # An illness already known at the start of the week: no sessions, no racing; the health state
+        # counts the weeks down and a 75% return week follows.
         out, fit = self.men[0], self.men[1]
-        out["injured"], out["injury"] = 2, "knee"
+        set_out(out, 2, "illness")
         self.world.turn = 31
-        self.assertEqual(self.world.observation("claude")["your_club"]["athletes"][0]["unavailable_weeks"], 2)
+        view = self.view(out)
+        self.assertEqual((view["unavailable_weeks"], view["injury"], view["return_volume"]), (2, "illness", None))
         self.world.step({"claude": {"plans": self.plan_for([out, fit]),
                                     "entries": {"M_K1_200": [[out["id"]]], "M_K1_500": [[fit["id"]]]}}})
         self.assertEqual(out["load_log"]["weekly_trimp"], 0)
@@ -424,34 +469,93 @@ class AvailabilityTests(unittest.TestCase):
         self.assertTrue(any("already unavailable" in n for n in self.club["news"]))
         if fit["hurt"] is None:
             self.assertIn(fit["id"], raced_ids(self.world.results[-1]))
-        self.assertEqual(out["injured"], 1)             # the countdown drops at the end of the week
+        self.assertEqual((out["injured"], out["health"]["ill"]), (1, 1))     # health_week counted down
+        self.assertEqual(self.view(out)["unavailable_weeks"], 1)
         self.world.step({})
         self.assertEqual(out["load_log"]["weekly_trimp"], 0)
-        self.assertEqual(out["injured"], 0)
+        self.assertEqual((out["injured"], out["injury"]), (0, None))
+        self.assertEqual(out["health"]["ramp"], list(health.ILLNESS_RETURN))
+        self.assertEqual(self.view(out)["return_volume"], health.ILLNESS_RETURN[0])
         self.world.step({})
         if out["hurt"] != "ill":
             self.assertGreater(out["load_log"]["weekly_trimp"], 0)
 
+    def test_injured_athlete_does_only_allowed_sessions(self):
+        # A wrist injury allows light drills only, at health.INJURED_LOAD; then a 50% -> 75% return ramp.
+        a = self.men[0]
+        set_out(a, 2, "wrist")
+        plan = {a["id"]: {"week": ["steady", "steady+gym", "rest", "drills", "steady", "gym", "rest"], "load": 1.0}}
+        self.world.step({"claude": {"plans": plan}})
+        drills = tr.simulate_week({"week": [[], [], [], ["drills"], [], [], []], "load": health.INJURED_LOAD},
+                                  self.club["library"], "M", 50, 50, [])
+        self.assertEqual(a["load_log"]["sessions_missed"], 5)
+        self.assertEqual(a["load_log"]["weekly_trimp"], round(drills["weekly_trimp"]))
+        self.assertEqual(a["injured"], 1)
+        self.assertEqual(self.view(a)["injury"], "wrist")
+        self.world.step({})
+        self.assertEqual((a["injured"], a["injury"]), (0, None))
+        self.assertEqual(a["health"]["ramp"], health.return_plan({"length": 2}))
+        self.assertEqual(self.view(a)["return_volume"], health.RETURN_STEPS[0])
+        self.assertEqual(self.view(a)["unavailable_weeks"], 0)
+
     def test_injured_this_week_cannot_race(self):
         a = self.men[1]
         self.world.turn = 31
-        with mock.patch.object(tr, "injury_risk", lambda *args: 1.0):
+        with mock.patch.object(health, "weekly_injury_hazard", lambda *args, **kw: 1.0):
             self.world.step({"claude": {"plans": self.plan_for([a]), "entries": {"M_K1_500": [[a["id"]]]}}})
         self.assertEqual(self.world.results[-1]["events"]["M_K1_500"], [])
-        if a["hurt"] == "ill":
-            self.skipTest("fell ill first")
         self.assertEqual(a["hurt"], "injured")
         self.assertGreater(a["load_log"]["weekly_trimp"], 0)    # trained this week before getting hurt
         self.assertTrue(any("fell ill or was injured this week" in n for n in self.club["news"]))
         length = a["injured"]
-        self.assertIn(length, range(1, 9))
+        self.assertIn(length, tr.INJURY_WEEKS)
+        self.assertEqual(a["health"]["injury"]["weeks_left"], length)
         self.assertTrue(any(f"out for {length} week(s)" in n for n in self.club["news"]))
-        view = next(x for x in self.world.observation("claude")["your_club"]["athletes"] if x["id"] == a["id"])
+        view = self.view(a)
         self.assertEqual(view["unavailable_weeks"], length)
         self.assertEqual(view["injury"], a["injury"])
+        self.assertEqual(view["injury"], a["health"]["injury"]["site"])
+        # Out for the next `length` weeks: the count drops by one each week, then the return ramp starts.
+        for left in range(length - 1, -1, -1):
+            self.world.step({})
+            self.assertTrue(a["out"])
+            self.assertIsNone(a["hurt"])
+            self.assertEqual(a["injured"], left)
+            self.assertEqual(self.view(a)["unavailable_weeks"], left)
+        self.assertTrue(health.available(a["health"]))
+        self.assertEqual(a["health"]["ramp"], health.return_plan({"length": length}))
+
+    def test_illness_event_from_health_week(self):
+        # The old in-week illness roll is gone: health.health_week draws illness, which starts next week.
+        a = self.men[2]
+        self.world.turn = 31
+        with mock.patch.object(health, "weekly_injury_hazard", lambda *args, **kw: 0.0), \
+                mock.patch.object(health, "illness_chance", lambda *args, **kw: 1.0):
+            self.world.step({"claude": {"plans": self.plan_for([a]), "entries": {"M_K1_500": [[a["id"]]]}}})
+        self.assertEqual(a["hurt"], "ill")
+        self.assertGreater(a["load_log"]["weekly_trimp"], 0)
+        self.assertNotIn(a["id"], raced_ids(self.world.results[-1]))
+        self.assertIn(a["injured"], (1, 2))
+        self.assertEqual((a["injury"], a["ill"], a["health"]["ill"]), ("illness", a["injured"], a["injured"]))
+        self.assertTrue(any(f"{a['name']} is ill and will miss {a['injured']} week(s)" in n for n in self.club["news"]))
+        self.assertEqual(self.view(a)["injury"], "illness")
         self.world.step({})
         self.assertEqual(a["load_log"]["weekly_trimp"], 0)
-        self.assertEqual(a["injured"], length - 1)
+
+    def test_illness_rate_follows_health_model(self):
+        # Without mocks, illness happens at a modest rate over a season and every event is announced.
+        world = run.new_world(41, 1)
+        ill = 0
+        while not world.finished:
+            world.step({})
+            for c in world.clubs.values():
+                for a in c["athletes"]:
+                    if a["hurt"] == "ill":
+                        ill += 1
+                        self.assertTrue(any(n.startswith(f"{a['name']} is ill") for n in c["news"]))
+        athlete_weeks = TURNS_PER_SEASON * sum(len(c["athletes"]) for c in world.clubs.values())
+        self.assertGreater(ill, 0)
+        self.assertLess(ill / athlete_weeks, 0.1)
 
     def test_ill_this_week_cannot_race(self):
         self.world.step({})
@@ -461,6 +565,174 @@ class AvailabilityTests(unittest.TestCase):
         valid = self.world._entries(self.club, self.world._sanitise({"entries": {"M_K1_200": [[a["id"]]]}}))
         self.assertEqual(valid, {})
         self.assertTrue(any("fell ill or was injured this week" in n for n in self.club["news"]))
+
+
+class RaceModelTests(unittest.TestCase):
+    """Races are timed by physiology.race_time from race-day capacities (World.race_caps)."""
+
+    def race(self, prepare=lambda world, a: None, event="M_K1_500", weather="flat calm"):
+        world = run.new_world(13, 1)
+        world.turn = 27
+        a = next(x for x in world.clubs["claude"]["athletes"] if x["gender"] == event[0] and x["age"] >= 20)
+        prepare(world, a)
+        boat = {"cid": "claude", "number": 0, "crew": [a], "cohesion": 0}
+        world._round(event, weather, "final", [boat])
+        return boat["time"]
+
+    def test_time_comes_from_the_race_model(self):
+        world = run.new_world(13, 1)
+        world.turn = 27
+        a = next(x for x in world.clubs["claude"]["athletes"] if x["gender"] == "M" and x["age"] >= 20)
+        model = ph.race_time([world.race_caps(a)], "K1", 500, "M", cohesion=0, condition="flat calm")
+        got = self.race()
+        self.assertAlmostEqual(got / model, 1.0, delta=4 * engine.BOAT_TIME_SD)
+
+    def test_stronger_athlete_is_faster(self):
+        def stronger(world, a):
+            for c in ("cp", "wprime", "fmax"):
+                a[c] *= 1.1
+        self.assertLess(self.race(stronger), self.race())
+
+    def test_taper_helps_and_fatigue_hurts(self):
+        def taper(world, a):
+            a["ctl"], a["atl"] = 100.0, 60.0
+        def steady(world, a):
+            a["ctl"], a["atl"] = 100.0, 100.0
+        def tired(world, a):
+            a["ctl"], a["atl"] = 100.0, 160.0
+        self.assertLess(self.race(taper), self.race(steady))
+        self.assertLess(self.race(steady), self.race(tired))
+        self.assertGreater(ad.performance_multiplier(100, 60), ad.performance_multiplier(100, 100))
+
+    def test_headwind_is_slower_than_flat_calm(self):
+        self.assertLess(self.race(), self.race(weather="headwind"))
+
+    def test_boats_facility_is_capped_at_half_a_percent(self):
+        self.assertLessEqual(engine.BOATS_FACILITY * (MAX_LEVEL - 1), 0.005 + 1e-12)
+
+        def level(n):
+            def f(world, a):
+                world.clubs["claude"]["facilities"]["boats"] = n
+            return f
+        base = self.race(level(1))
+        best = self.race(level(MAX_LEVEL))
+        self.assertLess(best, base)
+        self.assertAlmostEqual(base / best, 1 + engine.BOATS_FACILITY * (MAX_LEVEL - 1), delta=0.0002)
+        self.assertGreaterEqual(best / base, 1 / 1.005 - 0.0002)
+
+    def test_racing_adds_load(self):
+        world = run.new_world(13, 1)
+        a = world.clubs["claude"]["athletes"][5]
+        ctl, atl = a["ctl"], a["atl"]
+        world._round(f"{a['gender']}_K1_200", "flat calm", "final", [{"cid": "claude", "number": 0, "crew": [a],
+                                                                       "cohesion": 0}])
+        self.assertGreater(a["atl"] - atl, a["ctl"] - ctl)
+        self.assertGreater(a["ctl"], ctl)
+        self.assertEqual(a["race_trimp"], engine.RACE_TRIMP["K1_200"])
+
+    def test_boats_table(self):
+        for b, (size, (men, women)) in BOATS.items():
+            self.assertEqual(size, int(b[1]))
+            self.assertLess(men, women)
+            self.assertEqual(EVENTS[f"M_{b}"], (size, (men, women)))
+        self.assertEqual(set(CONDITIONS), set(ph.CONDITION_DRAG))
+
+
+class AdaptationInEngineTests(unittest.TestCase):
+    """Capacities move weekly with the training dose (World._adapt -> adaptation.adapt_week)."""
+
+    def test_more_dose_more_gain(self):
+        world = run.new_world(23, 1)
+        club = world.clubs["claude"]
+        lib = {"aer": tr.clean_workout(workout("water", 10, 5, (1, 60, 0, 2))),
+               "spr": tr.clean_workout(workout("water", 15, 10, (10, 0.25, 2, 6))),
+               "gym": tr.clean_workout(workout("gym", 10, 5, (5, 6, 3, 3))),
+               "dr": tr.clean_workout(workout("drills", 10, 5, (6, 5, 1, 1)))}
+        hard = {"week": [["aer", "gym"], ["aer", "dr"], ["aer", "spr"], ["dr", "gym"], ["aer"], ["aer", "spr"],
+                         ["aer", "dr"]], "load": 1.0}
+        for a in club["athletes"][:6]:
+            after = {}
+            for name, load in (("none", 0.0), ("light", 0.3), ("full", 1.0)):
+                b = copy.deepcopy(a)
+                wk = tr.simulate_week({**hard, "load": load} if load else REST_PLAN, lib, b["gender"],
+                                      b["ctl"], b["ctl"], b["weeks"])
+                world._adapt(b, wk, club["facilities"], tr.tolerance(b["age"], 1, b["gender"]))
+                after[name] = b
+            for c in CAPACITIES:
+                with self.subTest(athlete=a["id"], capacity=c):
+                    self.assertLess(after["none"][c], a[c])                  # no work: it fades
+                    self.assertLessEqual(after["none"][c], after["light"][c])
+                    self.assertLessEqual(after["light"][c], after["full"][c])
+                    self.assertLess(after["none"][c], after["full"][c])
+
+    def test_gym_facility_and_national_camp_raise_the_dose(self):
+        world = run.new_world(23, 1)
+        club = world.clubs["claude"]
+        a = club["athletes"][3]
+        wk = tr.simulate_week({"week": [["gym"]] * 4 + [[]] * 3, "load": 1.0}, club["library"], a["gender"],
+                              a["ctl"], a["ctl"], a["weeks"])
+        tol = tr.tolerance(a["age"], 1, a["gender"])
+        got = {}
+        for label, gym, national in (("base", 1, None), ("gym5", 5, None), ("camp", 1, "senior")):
+            b = copy.deepcopy(a)
+            b["national"] = national
+            world._adapt(b, wk, {**club["facilities"], "gym": gym}, tol)
+            got[label] = b
+        self.assertGreater(got["gym5"]["fmax"], got["base"]["fmax"])
+        self.assertGreater(got["camp"]["fmax"], got["base"]["fmax"])
+        self.assertEqual(got["gym5"]["cp"], got["base"]["cp"])        # the gym does not help aerobic power
+
+    def test_technique_scale(self):
+        a = {"eff": engine.TECH_RANGE[0]}
+        self.assertEqual(engine.World.technique(a), 0)
+        a["eff"] = engine.TECH_RANGE[0] + engine.TECH_RANGE[1]
+        self.assertAlmostEqual(engine.World.technique(a), 100)
+        a["eff"] = 2.0
+        self.assertEqual(engine.World.technique(a), 100)
+        world = run.new_world(5, 1)
+        for a in world.clubs["claude"]["athletes"]:
+            self.assertTrue(0 <= world.technique(a) <= 100)
+
+
+class MeasurementTests(unittest.TestCase):
+    def test_weekly_records_and_ordered_tests(self):
+        world = run.new_world(19, 1)
+        club = world.clubs["claude"]
+        clear_injuries(world)
+        a, b = club["athletes"][4], club["athletes"][14]
+        world.step({"claude": {"tests": {a["id"]: "tt1000", b["id"]: "strength"}}})
+        for x, kind in ((a, "tt1000"), (b, "strength")):
+            self.assertEqual(len(x["measured"]), 1)
+            self.assertEqual([t["test"] for t in x["measured"][0]["tests"]], [kind])
+        latest = {v["id"]: v["latest"] for v in world.observation("claude")["your_club"]["athletes"]}
+        self.assertEqual(latest[a["id"]]["tt1000"][1], 1)
+        self.assertEqual(latest[b["id"]]["bench_pull_kg"][1], 1)
+        for _ in range(engine.MEASURE_KEEP + 3):
+            world.step({})
+        for x in club["athletes"]:
+            self.assertEqual(len(x["measured"]), engine.MEASURE_KEEP)
+            self.assertEqual([r["wk"] for r in x["measured"]], list(range(5, 5 + engine.MEASURE_KEEP)))
+        for view in world.observation("claude")["your_club"]["athletes"]:
+            self.assertEqual(len(view["log"]), engine.LOG_WEEKS)
+            self.assertTrue(all(isinstance(r, str) for r in view["log"]))
+            self.assertIsInstance(view["older"], str)
+            self.assertIsInstance(view["measured_load"], str)
+
+    def test_tests_are_sanitised(self):
+        clean = engine.World._sanitise({"tests": {"A1": "tt1000", "A2": "marathon", "A3": 5, 7: "tt200",
+                                                  "A4": ["tt200"], "A5": None}})
+        self.assertEqual(clean["tests"], {"A1": "tt1000", "7": "tt200"})
+        for junk in (None, [], "tt200", 5, {"tests": 1}):
+            self.assertEqual(engine.World._sanitise({"tests": junk})["tests"], {})
+        many = engine.World._sanitise({"tests": {f"A{i}": "tt200" for i in range(10_000)}})["tests"]
+        self.assertLessEqual(len(many), 200)
+
+    def test_unavailable_athlete_is_not_tested(self):
+        world = run.new_world(19, 1)
+        a = world.clubs["claude"]["athletes"][2]
+        set_out(a, 2, "illness")
+        world.step({"claude": {"tests": {a["id"]: "tt200", "nobody": "tt200"}}})
+        self.assertEqual(a["measured"][-1]["tests"], [])
 
 
 class ClubLimitTests(unittest.TestCase):
@@ -537,28 +809,60 @@ class CoachTests(unittest.TestCase):
         self.assertIn(str(TURNS_PER_SEASON), coaches.RULES)
         self.assertIn(f"{tr.LOAD_RANGE[0]}-{tr.LOAD_RANGE[1]}", coaches.RULES)
 
-    def test_prompt_stays_short(self):
-        world = run.new_world(11, 1)
-        record = {"seed": 11, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
-        longest = (0, 0)
+    @staticmethod
+    def longest_prompt(seed):
+        """(characters, week, club) of the longest prompt over a demo season with a full notebook."""
+        world = run.new_world(seed, 1)
+        record = {"seed": seed, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        longest = (0, 0, "")
         while not world.finished:
             for cid in run.AI_CLUBS:
                 size = len(coaches.build_prompt(world.observation(cid), "n" * coaches.NOTEBOOK_LIMIT))
-                longest = max(longest, (size, world.turn))
+                longest = max(longest, (size, world.turn, cid))
             run.play_turn(world, record, True, {})
-        self.assertLess(longest[0], 20_000, f"prompt of {longest[0]} characters in week {longest[1]}")
+        return longest
+
+    def test_prompt_stays_short(self):
+        self.assertEqual(coaches.NOTEBOOK_LIMIT, 1000)
+        size, week_, cid = self.longest_prompt(11)
+        self.assertLess(size, 20_000, f"seed 11: prompt of {size} characters in week {week_} ({cid})")
 
     def test_prompt_stays_short_on_other_seeds(self):
-        for seed in (1, 5, 7):
-            world = run.new_world(seed, 1)
-            record = {"seed": seed, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
-            longest = 0
-            while not world.finished:
-                for cid in run.AI_CLUBS:
-                    longest = max(longest, len(coaches.build_prompt(world.observation(cid),
-                                                                    "n" * coaches.NOTEBOOK_LIMIT)))
-                run.play_turn(world, record, True, {})
-            self.assertLess(longest, 20_000, f"seed {seed}: {longest} characters")
+        sizes = {seed: self.longest_prompt(seed) for seed in (1, 5, 7)}
+        worst = max(sizes, key=lambda s: sizes[s])
+        self.assertLess(sizes[worst][0], 20_000,
+                        "; ".join(f"seed {s}: {n} characters in week {w} ({c})" for s, (n, w, c) in sizes.items()))
+
+    def test_compact_prompt_format(self):
+        world = run.new_world(11, 1)
+        world.turn = 27
+        world.step({})
+        obs = world.observation("claude")
+        compacted = coaches.compact(json.loads(json.dumps(obs)))
+        table = compacted["your_club"]["athletes"]
+        self.assertNotIn("height_cm", table["columns"])
+        for row in table["rows"]:
+            self.assertTrue(any(v is not None for v in row))
+        for col in table["columns"]:
+            values = [r[table["columns"].index(col)] for r in table["rows"]]
+            self.assertTrue(any(v is not None for v in values), col)      # all-null columns are dropped
+        plans = compacted["your_club"]["current_plans"]
+        self.assertIsInstance(plans, dict)
+        listed = [i for group in plans.values() for i in group]
+        self.assertEqual(sorted(listed), sorted(a["id"] for a in obs["your_club"]["athletes"]))
+        log = table["columns"].index("log")
+        self.assertTrue(all(isinstance(r[log], str) for r in table["rows"]))
+        last = compacted["last_meet"]
+        ids = {a["id"] for a in obs["your_club"]["athletes"]}
+        for lanes in last["finals_top_3"].values():
+            self.assertTrue(all(re.fullmatch(r"\S+ (\d+(\.\d+)?|capsized|disqualified .+)", x) for x in lanes), lanes)
+        for boat in last["your_boats"]:
+            self.assertLessEqual(set(boat[3]), ids)
+        self.assertEqual(coaches.LAST_MEET_WEEKS, 1)
+        world.step({})
+        later = coaches.compact(world.observation("claude"))["last_meet"]
+        self.assertNotIn("finals_top_3", later)
+        self.assertIn("note", later)
 
     def test_calendar_stays_aligned_over_many_seasons(self):
         for season in range(1, 12):
@@ -1037,8 +1341,10 @@ class LoadModelTests(unittest.TestCase):
             old = before[a["id"]]
             self.assertLess(a["ctl"], old["ctl"])
             self.assertLess(a["atl"], a["ctl"])
-            for skill in SKILLS:
-                self.assertLess(a[skill], old[skill], (a["id"], skill))
+            for c in CAPACITIES:
+                self.assertLess(a[c], old[c], (a["id"], c))
+            # Aerobic power fades faster than technique (adaptation.py time constants).
+            self.assertGreater(1 - a["cp"] / old["cp"], 1 - a["eff"] / old["eff"], a["id"])
 
     def test_tolerance(self):
         self.assertLess(tr.tolerance(16, 1), tr.tolerance(23, 1))
@@ -1119,22 +1425,60 @@ class ObservationTests(unittest.TestCase):
             for v in node:
                 yield from self.walk(v)
 
+    @staticmethod
+    def numbers(node):
+        """Every number inside a hidden value (dicts and lists of traits included)."""
+        if isinstance(node, bool):
+            return
+        if isinstance(node, (int, float)):
+            yield node
+        elif isinstance(node, dict):
+            for v in node.values():
+                yield from ObservationTests.numbers(v)
+        elif isinstance(node, (list, tuple)):
+            for v in node:
+                yield from ObservationTests.numbers(v)
+
+    def secrets_of(self, a):
+        """Text forms of an athlete's true hidden values that must never reach a coach: the exact float,
+        and the float rounded to 4 decimals (too precise to match a measurement by chance)."""
+        out = set()
+        keys = ath.HIDDEN_KEYS + ("potential", "fragility", "ctl", "atl", "fatigue", "morale")
+        for key in keys:
+            for v in self.numbers(a[key]):
+                if isinstance(v, float) and round(v, 4) != round(v, 3):     # not a round constant (floor, cap)
+                    out.update((repr(v), repr(round(v, 4))))
+        return out
+
     def test_no_hidden_values_leak_during_a_game(self):
         seed = 918273645
         world = run.new_world(seed, 2)
         record = {"seed": seed, "seasons": 2, "demo": True, "notebooks": {}, "log": []}
+        forbidden = (set(mon.HIDDEN_KEYS) | {"seed"}) - set(mon.MEASUREMENT_NAMES) - VIEW_KEYS
+        self.assertTrue({"cp", "fmax", "max_hr", "rest_hr", "trust", "potential", "fragility", "morale"} <= forbidden)
+        number = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+        checked = 0
         while not world.finished:
+            secrets = {cid: set().union(*(self.secrets_of(a) for a in c["athletes"]))
+                       for cid, c in world.clubs.items()}
+            every = set().union(*secrets.values())
             for cid in world.clubs:
                 obs = world.observation(cid)
                 text = json.dumps(obs, allow_nan=False)
-                for secret in ("potential\":", "fragility", "seed", str(seed)):
+                for secret in ('potential":', "fragility", "seed", str(seed)):
                     self.assertNotIn(secret, text)
-                self.assertFalse({"potential", "fragility", "seed"} & {k for k, _ in self.walk(obs)})
-                for a in world.clubs[cid]["athletes"]:
-                    for key in ("fragility", "potential"):
-                        if len(repr(a[key])) > 10:
-                            self.assertNotIn(repr(a[key]), text)
+                # Workout names are the coach's own words (the bots call workouts "sprint" and "recovery").
+                named = {**obs, "your_club": {**obs["your_club"],
+                                              "workout_library": list(obs["your_club"]["workout_library"].values())}}
+                keys = {k for k, _ in self.walk(named)}
+                self.assertFalse(forbidden & keys, (world.season, world.turn, forbidden & keys))
+                for view in obs["your_club"]["athletes"]:
+                    self.assertEqual(set(view), VIEW_KEYS)
+                leaked = every & set(number.findall(text))
+                self.assertFalse(leaked, (world.season, world.turn, cid, sorted(leaked)[:5]))
+                checked += 1
             run.play_turn(world, record, True, {})
+        self.assertEqual(checked, 2 * TURNS_PER_SEASON * len(world.clubs))
 
     def test_prompt_does_not_leak_hidden_values(self):
         world = run.new_world(918273645, 1)
@@ -1188,7 +1532,9 @@ class GarbageGameTests(unittest.TestCase):
         world = run.new_world(3, 1)
         junk = [None, [], "x", 7, {"workouts": [1], "plans": "no", "entries": "no", "upgrades": [None, "rocket"]},
                 {"workouts": {"a": {"mode": [], "sets": {}}}, "plans": {"A1": {"week": [{}] * 7, "load": {}}},
-                 "entries": {"M_K1_200": [[["A1"]], 5, "A1"], "W_K4_500": {}}, "upgrades": [[], {}]}]
+                 "entries": {"M_K1_200": [[["A1"]], 5, "A1"], "W_K4_500": {}}, "upgrades": [[], {}],
+                 "tests": {"A1": {}, "A2": "tt9999", "A3": ["tt200"]}},
+                {"tests": [1]}, {"tests": "tt200"}]
         i = 0
         while not world.finished:
             world.step({cid: junk[i % len(junk)] for cid in world.clubs})
@@ -1228,6 +1574,8 @@ class GarbageGameTests(unittest.TestCase):
                 "entries": maybe({e: maybe([maybe([maybe(rng.choice(ids)) for _ in range(rng.randint(1, 4))])
                                             for _ in range(rng.randint(0, 4))]) for e in EVENTS}),
                 "upgrades": maybe([maybe(rng.choice(list(FACILITIES))) for _ in range(rng.randint(0, 4))]),
+                "tests": maybe({rng.choice(ids): maybe(rng.choice(list(engine.TESTS) + ["x"]))
+                                for _ in range(rng.randint(0, 6))}),
                 "extra": junk(),
             })
 
@@ -1244,17 +1592,35 @@ class GarbageGameTests(unittest.TestCase):
                 for plan in club["plans"].values():
                     self.assertTrue(tr.LOAD_RANGE[0] <= plan["load"] <= tr.LOAD_RANGE[1])
                 for a in club["athletes"]:
-                    for key in SKILLS + ("fatigue", "morale", "ctl", "atl"):
+                    for key in CAPACITIES + ("fatigue", "morale", "ctl", "atl"):
                         self.assertTrue(math.isfinite(a[key]), key)
-                    for key in SKILLS + ("fatigue", "morale"):
+                    for key in CAPACITIES:
+                        self.assertGreater(a[key], 0, key)
+                    for key in ("fatigue", "morale"):
                         self.assertTrue(0 <= a[key] <= 100, (key, a[key]))
+                    self.assertTrue(0 <= world.technique(a) <= 100)
                     self.assertTrue(a["ctl"] >= 0 and a["atl"] >= 0)
                     self.assertGreaterEqual(a["injured"], 0)
+                    h = a["health"]
+                    self.assertEqual(a["injured"], h["injury"]["weeks_left"] if h["injury"] else h["ill"])
         self.assertEqual(turns, 2 * TURNS_PER_SEASON)
         self.assertGreater(accepted_plans, 0)
 
 
 class ReportTests(unittest.TestCase):
+    def test_squad_keys_exist(self):
+        world = run.new_world(2, 1)
+        a = world.clubs["claude"]["athletes"][0]
+        self.assertLessEqual(set(viewer.SQUAD_KEYS), set(a))
+        self.assertLessEqual({"cp", "wprime", "fmax", "eff", "mass_kg"}, set(viewer.SQUAD_KEYS))
+
+    def test_bots_order_tests_from_measurements(self):
+        world = run.new_world(2, 1)
+        decision = bots.decide(world.observation("grinder"), "grinder")
+        self.assertIn("tests", decision)
+        self.assertTrue(decision["tests"])
+        self.assertEqual(world._sanitise(decision)["tests"], decision["tests"])
+
     def test_report_data_stays_readable_by_a_browser_after_nan_reply(self):
         # Python's JSON parser accepts NaN from a coach, but the report page uses the browser's JSON.parse.
         world = run.new_world(2, 1)

@@ -1,7 +1,7 @@
 # Measurement layer: athletes.py and monitoring.py
 
-Plan item A (Phase 3 of [realism-plan.md](realism-plan.md)): what the coach sees. **Standalone: not
-wired into `engine.py` yet.** Tests: `python3 -m unittest -q test_measure`; numbers:
+Plan item A (Phase 3 of [realism-plan.md](realism-plan.md)): what the coach sees. **Wired into
+`engine.py`**: `World._template`, `World._measure` and `World._view_athlete` (see [engine.md](engine.md)). Tests: `python3 -m unittest -q test_measure`; numbers:
 `python3 test_measure.py --report`.
 
 ## athletes.py

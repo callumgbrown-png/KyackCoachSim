@@ -1,25 +1,32 @@
 """Rule-based rival clubs. No AI: fixed if/then logic driven by a personality.
 
-Bots only read the same observation the AI coaches get. Their weekly volume is set near the
+Bots only read the same observation the AI coaches get, so they see measurements, not true values:
+wellness check-ins, session logs and the time trials they order. Their weekly volume is set near the
 published range for national-level sprint kayakers (about 10-13 hours a week, mostly low
 intensity; Matzka et al. 2022), scaled down for juniors.
 """
-from engine import BOATS_PER_CLUB, EVENTS, MAX_EVENTS_PER_ATHLETE, SKILLS
+from engine import BOATS_PER_CLUB, EVENTS, MAX_EVENTS_PER_ATHLETE
+
+# Game assumptions: every 4th week (not a meet week) each available athlete does a time trial,
+# alternating 1000 m and 200 m; selection uses the latest of each. Load is cut when last week's
+# wellness is at or below the personality's threshold.
+TEST_EVERY = 4
+V200_OVER_V1000 = 1.18      # game assumption: 200 m pace about 18% above 1000 m pace (fallback only)
 
 PERSONALITIES = {
-    # volume: training load factor. ease_above: cut load over this fatigue.
+    # volume: training load factor. ease_below: cut load when wellness is at or below this.
     # reserve: cash kept back. facilities: upgrade priority.
-    "grinder": dict(name="Ironwater Canoe Club", volume=1.15, ease_above=60, reserve=6000,
+    "grinder": dict(name="Ironwater Canoe Club", volume=1.35, ease_below=45, reserve=6000,
                     facilities=["gym", "physio", "coaching"]),
-    "racer": dict(name="Goldcrest Paddlers", volume=1.0, ease_above=45, reserve=3000,
+    "racer": dict(name="Goldcrest Paddlers", volume=1.15, ease_below=55, reserve=3000,
                   facilities=["boats", "gym", "coaching", "physio"]),
-    "academy": dict(name="Heron Youth Kayak Club", volume=0.95, ease_above=42, reserve=7000,
+    "academy": dict(name="Heron Youth Kayak Club", volume=1.1, ease_below=57, reserve=7000,
                     facilities=["scouting", "coaching", "gym", "physio"]),
-    "cautious": dict(name="Millpond Boating Society", volume=0.8, ease_above=35, reserve=15000,
+    "cautious": dict(name="Millpond Boating Society", volume=0.95, ease_below=62, reserve=15000,
                      facilities=["physio", "boats", "coaching"]),
-    "engineer": dict(name="Carbon Blade KC", volume=1.0, ease_above=40, reserve=5000,
+    "engineer": dict(name="Carbon Blade KC", volume=1.15, ease_below=58, reserve=5000,
                      facilities=["boats", "coaching", "physio", "gym"]),
-    "balanced": dict(name="Riverside Kayak Club", volume=1.05, ease_above=42, reserve=8000,
+    "balanced": dict(name="Riverside Kayak Club", volume=1.2, ease_below=57, reserve=8000,
                      facilities=["coaching", "gym", "physio", "boats", "scouting"]),
 }
 
@@ -41,13 +48,74 @@ LIBRARY = {
     "gym": _w("gym", 10, 5, (6, 6, 3, 3)),
 }
 
+# About 14 hours planned at load 1.0. After juniors' scaling, missed sessions (timetables, exams) and
+# the 4-week cycle, seniors train about 10-12 hours (Matzka et al. 2022: 12.3 +- 1.8 h a week).
 PHASE_WEEKS = {
-    "winter": ["aerobic+gym", "tempo", "long", "drills+gym", "rest", "long", "aerobic"],
-    "spring": ["aerobic+gym", "threshold", "long", "drills+gym", "rest", "vo2+aerobic", "long"],
-    "summer": ["aerobic+gym", "vo2", "aerobic+drills", "sprint+gym", "rest", "threshold", "long"],
+    "winter": ["aerobic+gym", "tempo+aerobic", "long+drills", "drills+gym", "recovery+aerobic", "long",
+               "aerobic+drills"],
+    "spring": ["aerobic+gym", "threshold+aerobic", "long+drills", "drills+gym", "recovery+aerobic", "vo2+aerobic",
+               "long"],
+    "summer": ["aerobic+gym", "vo2+aerobic", "aerobic+drills", "sprint+gym", "recovery+aerobic", "threshold+aerobic",
+               "long"],
     "off-season": ["rest", "drills", "gym", "recovery", "rest", "aerobic", "rest"],
 }
 CYCLE = [0.95, 1.05, 1.15, 0.75]    # three building weeks and one easier week
+
+
+DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def busy_slots(life):
+    """(day, slot) pairs the athlete cannot train in, from the timetable text, e.g.
+    "school; busy Mon-Fri am, Sat pm; exams weeks 32-38" -> {(0, 0) ... (4, 0), (5, 1)}."""
+    out = set()
+    if "busy " not in life:
+        return out
+    for part in life.split("busy ", 1)[1].split(";")[0].split(","):
+        part = part.strip()
+        if " " not in part:
+            continue
+        days, slot = part.rsplit(" ", 1)
+        slot = 0 if slot == "am" else 1
+        if "-" in days:
+            first, last = (DAY_NAMES.index(d) for d in days.split("-"))
+            out |= {(d, slot) for d in range(first, last + 1)}
+        elif days in DAY_NAMES:
+            out.add((DAY_NAMES.index(days), slot))
+    return out
+
+
+def fit_timetable(week, busy):
+    """Drop the session that would be missed: on a day with two sessions and one busy slot, keep the
+    first (main) session alone so it moves to the free slot."""
+    out = []
+    for d, day in enumerate(week):
+        names = day.split("+")
+        if len(names) == 2 and ((d, 0) in busy or (d, 1) in busy):
+            day = names[0]
+        out.append(day)
+    return out
+
+
+def wellness(a):
+    """Last week's wellness score from the athlete's log (6th column), or None before any record."""
+    if not a["log"]:
+        return None
+    return int(a["log"][-1].split(",")[5])
+
+
+def speed(a, event):
+    """Estimated speed (m/s) for an event from the latest time trials: 200 m trial for 200 m races,
+    1000 m for 1000 m, their mean for 500 m. With no trial yet, a guess from age."""
+    t200, t1000 = a["latest"].get("tt200"), a["latest"].get("tt1000")
+    v200 = 200 / t200[0] if t200 else None
+    v1000 = 1000 / t1000[0] if t1000 else None
+    if v200 is None and v1000 is None:
+        return 3.0 + 0.03 * min(a["age"], 24)
+    v200 = v200 or v1000 * V200_OVER_V1000
+    v1000 = v1000 or v200 / V200_OVER_V1000
+    distance = int(event.split("_")[-1])
+    return v200 if distance == 200 else v1000 if distance == 1000 else (v200 + v1000) / 2
 
 
 def decide(obs, personality):
@@ -63,7 +131,8 @@ def decide(obs, personality):
     for a in squad:
         # Juniors get less than seniors.
         scale = p["volume"] * min(1.0, a["load_tolerance_per_day"] / 130)
-        if a["fatigue"] > p["ease_above"]:
+        well = wellness(a)
+        if well is not None and well <= p["ease_below"]:
             scale *= 0.75
         if meet:
             shape = 0.55 if big else 0.75
@@ -71,26 +140,27 @@ def decide(obs, personality):
             shape = 0.8 if big else 0.9
         else:
             shape = CYCLE[obs["week"] % 4]
-        plans[a["id"]] = {"week": PHASE_WEEKS[obs["training_phase"]], "load": round(max(0.3, shape * scale), 2)}
+        plans[a["id"]] = {"week": fit_timetable(PHASE_WEEKS[obs["training_phase"]], busy_slots(a["life"])),
+                          "load": round(min(1.4, max(0.3, shape * scale)), 2)}
 
-    # Meet entries: fill every first boat, then every second boat, with the best available paddlers.
+    # Meet entries: fill every first boat, then every second boat, with the fastest tested paddlers.
     used, entries = {}, {}
     if meet:
         for number in range(BOATS_PER_CLUB):
-            for event, (size, weights, _) in EVENTS.items():
+            for event, (size, _) in EVENTS.items():
                 taken = {i for boat in entries.get(event, []) for i in boat}
-
-                def score(a):
-                    fit = sum(a[s] * w for s, w in zip(SKILLS, weights))
-                    return fit * (1 - a["fatigue"] / 450) - 4 * used.get(a["id"], 0)
-
                 pool = sorted((a for a in squad if a["gender"] == event[0] and not a["unavailable_weeks"]
                                and a["id"] not in taken and used.get(a["id"], 0) < MAX_EVENTS_PER_ATHLETE),
-                              key=score, reverse=True)
+                              key=lambda a: (speed(a, event) - 0.04 * used.get(a["id"], 0), a["id"]), reverse=True)
                 if len(pool) >= size:
                     entries.setdefault(event, []).append([a["id"] for a in pool[:size]])
                     for a in pool[:size]:
                         used[a["id"]] = used.get(a["id"], 0) + 1
+
+    tests = {}
+    if obs["week"] % TEST_EVERY == 1 and not meet:
+        kind = "tt1000" if obs["week"] % (2 * TEST_EVERY) == 1 else "tt200"
+        tests = {a["id"]: kind for a in squad if not a["unavailable_weeks"]}
 
     upgrades = []
     net = club["sponsor_and_membership_income_per_week"] - club["running_costs_per_week"]
@@ -100,4 +170,4 @@ def decide(obs, personality):
         if club["money"] - club["upgrade_costs"][f] > p["reserve"]:
             upgrades = [f]
 
-    return {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades}
+    return {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades, "tests": tests}

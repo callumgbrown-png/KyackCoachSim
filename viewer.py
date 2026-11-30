@@ -2,7 +2,7 @@
 import json
 import math
 
-from engine import CALENDAR, JUNIOR_MAX_AGE, NATIONAL_PLACES, SKILLS, STANDARD, week_info
+from engine import CALENDAR, JUNIOR_MAX_AGE, NATIONAL_PLACES, STANDARD, week_info
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -174,8 +174,8 @@ $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 $('meetsonly').onchange=()=>{if($('meetsonly').checked&&!D.log.some(meetOf)){$('meetsonly').checked=false;return}fillPicker();const v=visible();
 if(!v.includes(current)){const n=v.filter(i=>i<=current).pop()??v[0];if(n!==undefined)show(n)}else $('pick').value=String(current)};
 const NAT={senior:'Senior',junior:'Junior'};
-for(const id in D.ai){$('squads').append(el('h3',D.ai[id],id));const wrap=el('div',undefined,'scroll'),t=el('table');row(t,['Athlete','Squad','Age','Sprint','Endurance','Technique','Strength','Fatigue','Max HR','Rest HR','Weeks out','National team'],'th');
-(D.squads[id]||[]).forEach(a=>row(t,[a.name,a.gender==='M'?'Men':'Women',a.age,a.sprint,a.endurance,a.technique,a.strength,a.fatigue,a.max_hr,a.rest_hr,a.injured?`${a.injured}${a.injury?` (${a.injury})`:''}`:'-',NAT[a.national]||'-']));wrap.append(t);$('squads').append(wrap)}
+for(const id in D.ai){$('squads').append(el('h3',D.ai[id],id));const wrap=el('div',undefined,'scroll'),t=el('table');row(t,['Athlete','Squad','Age','Aerobic power CP (W)','Anaerobic capacity (J)','Peak power (W)','Efficiency','Mass (kg)','Fatigue','Max HR','Rest HR','Weeks out','National team'],'th');
+(D.squads[id]||[]).forEach(a=>row(t,[a.name,a.gender==='M'?'Men':'Women',a.age,fix(a.cp,0),fix(a.wprime,0),fix(a.fmax,0),fix(a.eff,3),fix(a.mass_kg,1),a.fatigue,a.max_hr,a.rest_hr,a.injured?`${a.injured}${a.injury?` (${a.injury})`:''}`:'-',NAT[a.national]||'-']));wrap.append(t);$('squads').append(wrap)}
 fillPicker();
 if(D.log.length)show(D.log.length-1);else $('racebox').hidden=true;
 </script></body></html>"""
@@ -183,7 +183,7 @@ if(D.log.length)show(D.log.length-1);else $('racebox').hidden=true;
 # Per-athlete training fields, stored as rows (the page unpacks them) so 52 weeks stay small.
 ATH_COLS = ("id", "name", "gender", "source", "week", "load", "trimp_by_day", "weekly_trimp", "minutes",
             "missed", "ratio", "monotony", "ctl", "atl", "tsb", "fatigue")
-SQUAD_KEYS = ("name", "gender", "age", *SKILLS, "fatigue", "max_hr", "rest_hr", "injured", "injury", "national")
+SQUAD_KEYS = ("name", "gender", "age", "cp", "wprime", "fmax", "eff", "mass_kg", "fatigue", "max_hr", "rest_hr", "injured", "injury", "national")
 
 
 def _finite(value):
@@ -198,7 +198,10 @@ def _finite(value):
 
 
 def _round(value):
-    return round(value) if isinstance(value, float) and math.isfinite(value) else value
+    """Whole numbers for the report, but small values (efficiency 0.85-1.0) keep 3 decimals."""
+    if not (isinstance(value, float) and math.isfinite(value)):
+        return value
+    return round(value, 3) if abs(value) < 10 else round(value)
 
 
 def _compact_log(log, ai_clubs):
