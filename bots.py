@@ -38,14 +38,20 @@ def _w(mode, warm, cool, *sets):
 
 LIBRARY = {
     "recovery": _w("water", 5, 5, (1, 25, 0, 1)),
-    "aerobic": _w("water", 10, 5, (1, 50, 0, 2)),
-    "long": _w("water", 10, 0, (1, 90, 0, 2)),
+    "aerobic": _w("water", 10, 5, (1, 60, 0, 2)),
+    "long": _w("water", 10, 5, (1, 100, 0, 2)),
     "tempo": _w("water", 15, 10, (3, 12, 3, 3)),
     "threshold": _w("water", 15, 10, (4, 6, 2, 4)),
     "vo2": _w("water", 15, 10, (6, 3, 2, 5)),
     "sprint": _w("water", 20, 10, (10, 0.25, 2.5, 6), (4, 0.75, 4, 6)),
     "drills": _w("drills", 10, 5, (6, 6, 1, 1)),
     "gym": _w("gym", 10, 5, (6, 6, 3, 3)),
+    # One-slot evening sessions (game assumption): the main set of a two-session day plus 30-35 min
+    # of steady paddling, for athletes whose school or work closes one slot on weekdays.
+    "tempo_long": _w("water", 15, 10, (3, 12, 3, 3), (1, 30, 0, 2)),
+    "threshold_long": _w("water", 15, 10, (4, 6, 2, 4), (1, 35, 0, 2)),
+    "vo2_long": _w("water", 15, 10, (6, 3, 2, 5), (1, 35, 0, 2)),
+    "sprint_long": _w("water", 20, 10, (10, 0.25, 2.5, 6), (4, 0.75, 4, 6), (1, 30, 0, 2)),
 }
 
 # About 14 hours planned at load 1.0. After juniors' scaling, missed sessions (timetables, exams) and
@@ -59,6 +65,17 @@ PHASE_WEEKS = {
                "long"],
     "off-season": ["rest", "drills", "gym", "recovery", "rest", "aerobic", "rest"],
 }
+# Game assumption: the week for athletes whose timetable closes one slot on most weekdays (school, work,
+# most university students): one longer evening session on weekdays (gym on the same days as above) and
+# two sessions on each weekend day, about 12 hours at load 1.0. Before this week existed the bots simply
+# dropped the second session of every weekday, which cut most athletes to about 9 planned hours and lost
+# nearly all gym work (Matzka et al. 2022 national juniors: 12.3 h, about 3 h of it strength).
+ONE_SLOT_WEEKS = {
+    "winter": ["long", "tempo_long", "gym", "long", "tempo_long", "long+gym", "long+drills"],
+    "spring": ["long", "threshold_long", "gym", "long", "vo2_long", "long+gym", "long+drills"],
+    "summer": ["long", "vo2_long", "gym", "sprint_long", "threshold_long", "long+gym", "long+drills"],
+}
+ONE_SLOT_DAYS = 3            # game assumption: use ONE_SLOT_WEEKS when 3+ weekdays have a closed slot
 CYCLE = [0.95, 1.05, 1.15, 0.75]    # three building weeks and one easier week
 
 # Each personality's answer to the weekly dilemma card (dilemmas.CARDS); missing = the card's default.
@@ -106,6 +123,14 @@ def fit_timetable(week, busy):
             day = names[0]
         out.append(day)
     return out
+
+
+def week_for(phase, busy):
+    """The phase week fitted to one athlete's timetable: ONE_SLOT_WEEKS when most weekdays have only
+    one free slot, otherwise PHASE_WEEKS; then fit_timetable for any remaining clash."""
+    one_slot = sum(1 for d in range(5) if (d, 0) in busy or (d, 1) in busy) >= ONE_SLOT_DAYS
+    week = ONE_SLOT_WEEKS.get(phase, PHASE_WEEKS[phase]) if one_slot else PHASE_WEEKS[phase]
+    return fit_timetable(week, busy)
 
 
 def wellness(a):
@@ -168,7 +193,7 @@ def decide(obs, personality, memory=None, rng=None):
             shape = CYCLE[obs["week"] % 4]
             if learning and shape < 1 and skip_easy:
                 shape = 1.05              # blunder: forgot the easy week
-        plans[a["id"]] = {"week": fit_timetable(PHASE_WEEKS[obs["training_phase"]], busy_slots(a["life"])),
+        plans[a["id"]] = {"week": week_for(obs["training_phase"], busy_slots(a["life"])),
                           "load": round(min(1.4, max(0.3, shape * scale)), 2)}
 
     # Meet entries: fill every first boat, then every second boat, with the fastest tested paddlers.
