@@ -52,7 +52,11 @@ python -m unittest -q test_sim
 ```
 
 A real match (`python run.py`) needs the `claude` and `codex` command line tools, signed in, and uses
-your allowance on both: one season is 52 calls per AI. A full match has not been run yet, and the
+your allowance on both: one season is 52 calls per AI. Each match records the exact model for each AI
+(by default `claude-opus-5-5` for Claude and `gpt-6-astra` for Codex; change with `--claude-model` and
+`--codex-model`). Giving a model when resuming switches it from that week on, and the change is logged. Each week the console shows a one-line summary
+per AI club, and `runs/<match>-weekly.md` gets a short weekly report (decisions, training, health,
+race results, league position, money). A full match has not been run yet, and the
 live coaches have not been tried with the weekly format. Each match saves to `runs/` and writes an HTML report there.
 
 ## Where the numbers come from

@@ -16,11 +16,34 @@ import bots
 import coaches
 import training as tr
 from engine import DEFAULT_PLAN, MEETS, TURNS_PER_SEASON, World, week_info
+from reports import console_lines, week_report
 from viewer import write_report
 
 HERE = Path(__file__).parent
 # Neutral names, so neither coach can tell which rival club the other AI runs.
 AI_CLUBS = {"claude": "Otterburn Kayak Club", "codex": "Kingfisher Paddlers"}
+
+
+# Each match records the exact model for each AI, so a tool's default changing mid-season cannot
+# silently swap the model. Change these to change the models used for new matches.
+DEFAULT_MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}
+
+
+def set_models(record, requested, season, turn):
+    """Pin the models for a match. On resume, a requested change is applied from this week on and
+    logged in record["model_changes"]; matches saved before models were pinned keep "tool default"
+    until a model is given. Returns lines to print."""
+    record.setdefault("models", {})
+    record.setdefault("model_changes", [])
+    lines = []
+    for cid in AI_CLUBS:
+        old, new = record["models"].get(cid), requested.get(cid)
+        if new and new != old:
+            record["models"][cid] = new
+            record["model_changes"].append({"season": season, "week": turn, "club": cid, "from": old, "to": new})
+            lines.append(f"{AI_CLUBS[cid]} ({cid}) now uses {new} (was {old or 'the tool default'}) "
+                         f"from season {season}, week {turn}.")
+    return lines
 
 
 def new_world(seed, seasons):
@@ -89,6 +112,8 @@ def play_turn(world, record, demo, models):
                 record["notebooks"][cid] = note[:coaches.NOTEBOOK_LIMIT]
     entry = {"season": world.season, "turn": world.turn,
              "decisions": {cid: decisions[cid] for cid in AI_CLUBS}, "errors": errors}
+    if not demo:
+        entry["models"] = {cid: models.get(cid) for cid in AI_CLUBS}
     # Taken before the step: a season end swaps retirees out, and injury status decides who trains.
     squads = {cid: list(world.clubs[cid]["athletes"]) for cid in AI_CLUBS}
     rested = {a["id"] for squad in squads.values() for a in squad if a["injured"]}
@@ -122,8 +147,8 @@ def main():
     ap.add_argument("--demo", action="store_true", help="no AI calls")
     ap.add_argument("--resume", type=Path)
     ap.add_argument("--turns", type=int, help="stop after this many weeks (resume later)")
-    ap.add_argument("--claude-model")
-    ap.add_argument("--codex-model")
+    ap.add_argument("--claude-model", help=f"default for a new match: {DEFAULT_MODELS['claude']}")
+    ap.add_argument("--codex-model", help=f"default for a new match: {DEFAULT_MODELS['codex']}")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -132,10 +157,14 @@ def main():
         path = args.resume
         record = json.loads(path.read_text(encoding="utf-8"))
         world = replay(record)
+        for line in set_models(record, {"claude": args.claude_model, "codex": args.codex_model},
+                               world.season, world.turn):
+            print(line)
     else:
         seed = args.seed if args.seed is not None else random.randrange(1, 10**6)
         record = {"seed": seed, "seasons": max(1, args.seasons), "demo": args.demo,
-                  "models": {"claude": args.claude_model, "codex": args.codex_model},
+                  "models": {"claude": args.claude_model or DEFAULT_MODELS["claude"],
+                             "codex": args.codex_model or DEFAULT_MODELS["codex"]},
                   "notebooks": {cid: "" for cid in AI_CLUBS}, "log": []}
         runs = HERE / "runs"
         runs.mkdir(exist_ok=True)
@@ -147,8 +176,16 @@ def main():
         world = new_world(seed, record["seasons"])
 
     report = path.with_suffix(".html")
+    weekly = path.with_name(path.stem + "-weekly.md")
+    if not weekly.exists():
+        demo_note = " (demo: stand-in rules in both AI seats)" if record["demo"] else ""
+        models = "" if record["demo"] else "Models: " + ", ".join(
+            f"{AI_CLUBS[c]} = {record['models'].get(c) or 'tool default'}" for c in AI_CLUBS) + "\n\n"
+        weekly.write_text(f"# Weekly reports, seed {record['seed']}{demo_note}\n\n{models}", encoding="utf-8")
     total = record["seasons"] * TURNS_PER_SEASON
     print(f"Seed {record['seed']} | {record['seasons']} season(s) | save: {path.name}")
+    if not record["demo"]:
+        print("Models: " + ", ".join(f"{AI_CLUBS[c]} = {record['models'].get(c) or 'tool default'}" for c in AI_CLUBS))
     played = 0
     while not world.finished and (args.turns is None or played < args.turns):
         season, turn = world.season, world.turn
@@ -172,15 +209,16 @@ def main():
         record["log"].append(entry)
         save(path, record)
         write_report(world, record, AI_CLUBS, report)
+        with weekly.open("a", encoding="utf-8") as f:
+            f.write(week_report(world, entry, AI_CLUBS) + "\n")
+        for line in console_lines(world, entry, AI_CLUBS):
+            print(line)
         played += 1
-        if turn in MEETS:
-            for cid, name in AI_CLUBS.items():
-                print(f"  {name}: {world.clubs[cid]['points']} points total")
 
     print("\nFINAL STANDINGS" if world.finished else "\nSTANDINGS SO FAR")
     for i, c in enumerate(world.standings(), 1):
         print(f"  {i}. {c['name']:<28} {c['points']:>4} pts  {c['titles']} title(s)")
-    print(f"\nReport: {report}")
+    print(f"\nReport: {report}\nWeekly reports: {weekly}")
 
 
 if __name__ == "__main__":

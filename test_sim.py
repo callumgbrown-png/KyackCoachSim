@@ -1641,3 +1641,80 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeeklyReportTests(unittest.TestCase):
+    def test_every_week_has_a_report_for_both_ai_clubs(self):
+        import reports
+        world = run.new_world(5, 1)
+        record = {"seed": 5, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        texts = []
+        while not world.finished:
+            entry = run.play_turn(world, record, True, {})
+            texts.append(reports.week_report(world, entry, run.AI_CLUBS))
+            self.assertEqual(len(reports.console_lines(world, entry, run.AI_CLUBS)), 2)
+        self.assertEqual(len(texts), 52)
+        for text in texts:
+            for name in run.AI_CLUBS.values():
+                self.assertIn(f"### {name}", text)
+        meet_weeks = [t for t in texts if "Meet: **" in t]
+        self.assertEqual(len(meet_weeks), len(engine.MEETS))
+        self.assertTrue(any("Gold:" in t for t in meet_weeks))
+        self.assertFalse(any(word in t for t in texts for word in ("None", "nan", "{")))
+
+    def test_points_and_money_changes_add_up(self):
+        import reports
+        world = run.new_world(6, 1)
+        record = {"seed": 6, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        total = {cid: 0 for cid in run.AI_CLUBS}
+        while not world.finished:
+            entry = run.play_turn(world, record, True, {})
+            for cid, name in run.AI_CLUBS.items():
+                total[cid] += reports.club_summary(world, entry, cid, name)["points_this_week"]
+        for cid in run.AI_CLUBS:
+            self.assertEqual(total[cid], world.history[-1]["clubs"][cid]["points"])
+
+    def test_ordinals(self):
+        import reports
+        self.assertEqual([reports.ordinal(n) for n in (1, 2, 3, 4, 8, 11, 12, 13, 21)],
+                         ["1st", "2nd", "3rd", "4th", "8th", "11th", "12th", "13th", "21st"])
+
+
+class JointPlaceTests(unittest.TestCase):
+    def test_equal_points_share_a_place(self):
+        import reports
+        world = run.new_world(5, 1)
+        world.step({})
+        self.assertEqual(reports.place_text(world, "claude"), "joint 1st of 8")
+        world.history[-1]["clubs"]["claude"]["points"] = 10
+        self.assertEqual(reports.place_text(world, "claude"), "1st of 8")
+        self.assertEqual(reports.place_text(world, "codex"), "joint 2nd of 8")
+
+
+class ModelPinningTests(unittest.TestCase):
+    def test_defaults_are_exact_models(self):
+        self.assertEqual(run.DEFAULT_MODELS, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+
+    def test_change_on_resume_is_logged(self):
+        record = {"models": {"claude": None, "codex": None}}
+        lines = run.set_models(record, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}, 1, 2)
+        self.assertEqual(record["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        self.assertEqual([c["club"] for c in record["model_changes"]], ["claude", "codex"])
+        self.assertEqual(record["model_changes"][1], {"season": 1, "week": 2, "club": "codex",
+                                                      "from": None, "to": "gpt-6-astra"})
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(run.set_models(record, {"claude": None, "codex": "gpt-6-astra"}, 1, 3), [])
+        self.assertEqual(len(record["model_changes"]), 2)
+
+    def test_each_live_week_records_its_models(self):
+        world = run.new_world(4, 1)
+        record = {"seed": 4, "seasons": 1, "demo": False, "notebooks": {"claude": "", "codex": ""}, "log": []}
+        original = coaches.ai_decide
+        coaches.ai_decide = lambda cid, obs, note, model: ({"reasoning": f"{cid} on {model}"}, None)
+        try:
+            entry = run.play_turn(world, record, False, {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        finally:
+            coaches.ai_decide = original
+        self.assertEqual(entry["models"], {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"})
+        import reports
+        self.assertIn("Kingfisher Paddlers = gpt-6-astra", reports.week_report(world, entry, run.AI_CLUBS))
