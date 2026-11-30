@@ -105,7 +105,7 @@
       <div id="clock"></div>
       <div id="result"></div>
       <div id="caption"></div>
-      <button id="soundon">Click to turn the commentary on</button>
+      <button id="soundon">Click to turn the sound on</button>
     </div>
     <div class="panel" id="league"><h2>League table</h2><table id="table"></table></div>
   </div>
@@ -140,6 +140,86 @@ function clubColors() {
   return out;
 }
 
+// ------------------------------------------------------------------ music and sound effects
+// All made live with the Web Audio API: an original generative chiptune (calm while the clubs train,
+// faster for race replays) and synthesised effects. No audio files, so nothing to license.
+// Page options: ?music=0 or ?sfx=0 to switch off, ?musicvol=0.12 and ?sfxvol=0.5 to set levels.
+const sound = (() => {
+  const q = new URLSearchParams(location.search);
+  const on = {music: q.get("music") !== "0", sfx: q.get("sfx") !== "0"};
+  const level = {music: parseFloat(q.get("musicvol") || "0.12"), sfx: parseFloat(q.get("sfxvol") || "0.5")};
+  let ctx = null, musicBus, sfxBus, noiseBuf, mood = "calm", nextBar = 0, bar = 0, ducked = false;
+  // C major, I - vi - IV - V (calm) and vi - IV - I - V (race); notes as MIDI numbers
+  const PROG = {calm: [[48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50]],
+                race: [[45, 48, 52], [41, 45, 48], [48, 52, 55], [43, 47, 50]]};
+  const TEMPO = {calm: 92, race: 136};
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  function start() {
+    if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ctx = new AC();
+    musicBus = ctx.createGain(); musicBus.gain.value = on.music ? level.music : 0; musicBus.connect(ctx.destination);
+    sfxBus = ctx.createGain(); sfxBus.gain.value = on.sfx ? level.sfx : 0; sfxBus.connect(ctx.destination);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    nextBar = ctx.currentTime + 0.1; setInterval(schedule, 200);
+  }
+  function tone(bus, type, f, t, dur, vol, glideTo) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function noise(bus, t, dur, vol, filterType, freq, q = 1, attack = 0.005) {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noiseBuf; s.loop = true; f.type = filterType; f.frequency.value = freq; f.Q.value = q;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(bus); s.start(t); s.stop(t + dur + 0.05);
+  }
+  // one bar ahead at a time: pad chord, bass, arpeggio, light drums
+  function schedule() {
+    if (!ctx) return;
+    while (nextBar < ctx.currentTime + 0.6) {
+      const beat = 60 / TEMPO[mood], chord = PROG[mood][bar % 4], t = nextBar, race = mood === "race";
+      for (const n of chord) tone(musicBus, "triangle", hz(n + 12), t, beat * 4, race ? 0.05 : 0.06);
+      tone(musicBus, race ? "square" : "triangle", hz(chord[0] - 12), t, beat * 1.8, race ? 0.07 : 0.09);
+      tone(musicBus, race ? "square" : "triangle", hz(chord[0] - 12), t + beat * 2, beat * 1.8, race ? 0.07 : 0.08);
+      const steps = race ? 8 : 4;
+      for (let i = 0; i < steps; i++) {
+        const n = chord[i % 3] + 24 + (i >= 4 ? 12 : 0);
+        tone(musicBus, "square", hz(n), t + i * beat * 4 / steps, beat * (race ? 0.4 : 0.8), race ? 0.025 : 0.02);
+      }
+      for (let i = 0; i < 4; i++) {
+        if (race || i % 2 === 0) tone(musicBus, "sine", 110, t + i * beat, 0.18, 0.18, 40);          // kick
+        noise(musicBus, t + i * beat + beat / 2, 0.05, race ? 0.05 : 0.025, "highpass", 7000);        // hat
+        if (race && i % 2 === 1) noise(musicBus, t + i * beat, 0.12, 0.06, "bandpass", 1800, 0.8);  // snare
+      }
+      nextBar += beat * 4; bar++;
+    }
+  }
+  function sfxTime() { return ctx ? ctx.currentTime + 0.02 : 0; }
+  return {
+    start,
+    suspended() { return !ctx || ctx.state === "suspended"; },
+    mood(m) { if (m !== mood) { mood = m; bar = 0; } },
+    duck(down) {
+      if (!ctx || !on.music || ducked === down) return; ducked = down;
+      musicBus.gain.setTargetAtTime(down ? level.music * 0.35 : level.music, ctx.currentTime, 0.25);
+    },
+    horn() { if (!ctx) return; const t = sfxTime(); tone(sfxBus, "sawtooth", 233, t, 0.9, 0.25); tone(sfxBus, "sawtooth", 349, t, 0.9, 0.15); },
+    splash(pan) {
+      if (!ctx) return; const t = sfxTime();
+      noise(sfxBus, t, 0.16 + Math.random() * 0.08, 0.05 + Math.random() * 0.03, "bandpass", 900 + Math.random() * 900, 0.7);
+    },
+    roar() { if (!ctx) return; const t = sfxTime(); noise(sfxBus, t, 3.2, 0.22, "bandpass", 1100, 0.5, 0.6); noise(sfxBus, t + 0.2, 2.6, 0.12, "lowpass", 600, 0.7, 0.5); },
+    bell() { if (!ctx) return; const t = sfxTime(); tone(sfxBus, "sine", 1046, t, 1.4, 0.2); tone(sfxBus, "sine", 1568, t, 1.0, 0.1); },
+    chime() { if (!ctx) return; const t = sfxTime(); tone(sfxBus, "triangle", 784, t, 0.25, 0.12); tone(sfxBus, "triangle", 1046, t + 0.12, 0.35, 0.12); },
+    clap() { if (!ctx) return; const t = sfxTime(); for (let i = 0; i < 14; i++) noise(sfxBus, t + Math.random() * 1.6, 0.06, 0.08, "bandpass", 2200, 1.2); },
+  };
+})();
+
 // ------------------------------------------------------------------ commentary (voice + captions)
 // live.py writes voice.json and WAV clips. Week clips play once, in order; race clips play when the
 // 3D replay of that final starts (intro) and finishes (result), the first time it is replayed.
@@ -149,13 +229,14 @@ const voice = (() => {
   function show(text) { const c = $("caption"); c.textContent = text; c.style.display = text ? "block" : "none"; }
   function next() {
     if (busy || blocked || !queue.length) return;
-    const clip = queue.shift(); busy = true; show(clip.text);
-    const done = () => { busy = false; show(""); setTimeout(next, 400); };
+    const clip = queue.shift(); busy = true; show(clip.text); sound.duck(true);
+    const done = () => { busy = false; show(""); sound.duck(false); setTimeout(next, 400); };
     if (!data || !data.audio) { setTimeout(done, 1500 + clip.text.length * 55); return; }   // captions only
     audio.src = "audio/" + clip.file; audio.onended = done; audio.onerror = done;
-    audio.play().catch(() => { blocked = true; busy = false; queue.unshift(clip); show(""); $("soundon").style.display = "block"; });
+    audio.play().catch(() => { blocked = true; busy = false; queue.unshift(clip); show(""); sound.duck(false);
+                               $("soundon").style.display = "block"; });
   }
-  $("soundon").addEventListener("click", () => { blocked = false; $("soundon").style.display = "none"; next(); });
+  $("soundon").addEventListener("click", () => { blocked = false; $("soundon").style.display = "none"; sound.start(); next(); });
   return {
     update(v) {
       data = v; if (!v || !v.week) return;
@@ -249,7 +330,7 @@ const scene3 = (() => {
   let boats = [], mode = "idle", race = null, raceQueue = [], lastMeetKey = null, clock = 0;
   function clear() { for (const b of boats) scene.remove(b.g); boats = []; }
   function setupTraining() {
-    clear(); mode = "training"; race = null;
+    clear(); mode = "training"; race = null; sound.mood("calm");
     const colors = clubColors(); const clubs = Object.keys(colors);
     clubs.forEach((club, i) => {
       const b = makeBoat(colors[club], i % 3 === 0 ? 2 : 1); b.club = club; b.lane = i;
@@ -279,10 +360,12 @@ const scene3 = (() => {
       key.append(r);
     });
     key.style.display = "block";
+    sound.mood("race"); sound.horn();
     voice.race(event, "intro");
     $("result").style.display = "none";
   }
   function showResult() {
+    sound.roar(); sound.bell(); sound.clap();
     voice.race(race.event, "result");
     const r = $("result"); r.replaceChildren(); r.style.display = "block";
     const colors = clubColors(); const medal = ["#f1c75b", "#c9d1de", "#d08a54"];
@@ -323,6 +406,7 @@ const scene3 = (() => {
         if (f < 1) allDone = false;
       }
       $("clock").textContent = (Math.min(t, race.best * race.scale * 1.15) / race.scale).toFixed(1) + " s";
+      if (!allDone && now - (race.splash || 0) > 0.28) { race.splash = now; sound.splash(); }
       camera.position.lerp(new THREE.Vector3(lead - 30, 46, 40), .05); camera.lookAt(lead - 2, 0, 0);
       if (allDone && !race.shown) { race.shown = now; showResult(); }
       if (race.shown && now - race.shown > 6) nextRace();
@@ -415,6 +499,7 @@ async function poll() {
       if (!state || next.updated !== state.updated) {
         const key = m => m ? `${m.season}-${m.week}` : null;
         const changedMeet = !state || key(next.last_meet) !== key(state.last_meet);
+        if (state && next.week !== state.week) sound.chime();
         state = next; render(changedMeet);
       }
     }
@@ -422,6 +507,8 @@ async function poll() {
   } catch (e) { $("statustext").textContent = "Waiting for the league to start"; }
 }
 if (scene3) scene3.start();
+sound.start();
+setTimeout(() => { if (sound.suspended()) $("soundon").style.display = "block"; }, 1500);
 setInterval(poll, 3000); poll();
 (function scroll() {
   const t = $("ticktext"), view = $("tickview");

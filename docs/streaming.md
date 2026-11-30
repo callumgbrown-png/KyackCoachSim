@@ -47,6 +47,21 @@ The coaches never see this page.
   In a normal browser, click "Click to turn the commentary on" once, because browsers block sound
   until you click.
 
+## Music and sound effects (free, no files)
+
+The page makes all of its music and effects itself with the Web Audio API, so there are no audio files
+and nothing to license:
+
+- **Music:** an original generative chiptune. While the clubs train it's a calm I-vi-IV-V loop at
+  92 bpm. During race replays it switches to a faster, driving loop at 136 bpm. It drops to a third
+  of its volume whenever the commentator speaks.
+- **Effects:** a start horn when a replay begins, paddle splashes while the boats race, a crowd roar,
+  applause and a finish bell at the line, and a soft chime each new week.
+- **Options** go on the page address: `?music=0` or `?sfx=0` switch them off, and `?musicvol=0.12`
+  or `?sfxvol=0.5` set the levels, for example `http://127.0.0.1:8765/?musicvol=0.08`.
+- OBS captures them with the voice when "Control audio via OBS" is ticked. A normal browser may need
+  one click on "Click to turn the sound on".
+
 ## Start it
 
 Open two terminals in the project folder.
