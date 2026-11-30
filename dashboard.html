@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI Kayak League</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #121b2e; --panel2: #18233a; --line: #26324d; --text: #e8edf7; --dim: #8d9ab5;
+    --claude: #e0875a; --codex: #3fbf9b; --gold: #f1c75b; --silver: #c9d1de; --bronze: #d08a54; --warn: #ff6b6b;
+    --water: #2a7fd1;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+  body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); }
+  #stage { width: 1920px; height: 1080px; transform-origin: 0 0; position: absolute; left: 0; top: 0;
+           display: grid; grid-template-rows: 78px 600px 1fr 50px; gap: 14px; padding: 16px 24px 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; overflow: hidden; }
+  h2 { font-size: 14px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-weight: 600; margin-bottom: 10px; }
+  .muted { color: var(--dim); }
+  /* top bar */
+  #top { display: flex; align-items: center; gap: 26px; }
+  #brand { font-size: 36px; font-weight: 900; letter-spacing: .03em; }
+  #brand span { color: var(--water); }
+  #when { font-size: 21px; color: var(--dim); }
+  #when b { color: var(--text); }
+  #next { margin-left: auto; font-size: 20px; color: var(--dim); text-align: right; }
+  #next b { color: var(--gold); }
+  #status { display: flex; align-items: center; gap: 10px; background: var(--panel2); border: 1px solid var(--line);
+            border-radius: 999px; padding: 9px 18px; font-size: 18px; max-width: 620px; }
+  #dot { width: 13px; height: 13px; border-radius: 50%; background: var(--codex); flex: none; }
+  #status.thinking #dot { background: var(--gold); animation: pulse 1.2s infinite; }
+  #status.waiting #dot { background: var(--warn); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  /* scene row */
+  #row1 { display: grid; grid-template-columns: 1fr 520px; gap: 14px; min-height: 0; }
+  #scene { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #8ccbf0; }
+  #scene canvas { display: block; }
+  #racebar { position: absolute; left: 16px; top: 14px; background: rgba(11,18,32,.78); border-radius: 10px; padding: 10px 16px; }
+  #racebar .ev { font-size: 26px; font-weight: 800; }
+  #racebar .sub { font-size: 17px; color: var(--dim); }
+  #lanekey { display: none; margin-top: 8px; font-size: 15px; }
+  #lanekey .lk { padding: 1px 0; white-space: nowrap; }
+  #lanekey .ln { display: inline-block; width: 20px; color: var(--dim); }
+  #clock { position: absolute; right: 16px; top: 14px; background: rgba(11,18,32,.78); border-radius: 10px; padding: 8px 16px;
+           font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #result { position: absolute; right: 16px; bottom: 14px; background: rgba(11,18,32,.82); border-radius: 10px; padding: 10px 14px;
+            font-size: 18px; min-width: 330px; display: none; }
+  #result .r { display: flex; gap: 10px; padding: 2px 0; }
+  #result .r .t { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--dim); }
+  /* league */
+  #league table { width: 100%; border-collapse: collapse; font-size: 21px; }
+  #league td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #league td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  #league tr.claude td.name { color: var(--claude); font-weight: 700; }
+  #league tr.codex td.name { color: var(--codex); font-weight: 700; }
+  .badge { font-size: 12px; padding: 2px 7px; border-radius: 6px; margin-left: 8px; vertical-align: middle; color: #0b1220; font-weight: 800; }
+  .pos { color: var(--dim); width: 30px; }
+  .name { overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+  .sw { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: middle; }
+  /* bottom row */
+  #row2 { display: grid; grid-template-columns: 1fr 1fr 520px; gap: 14px; min-height: 0; }
+  .coach { display: flex; flex-direction: column; gap: 8px; border-top: 5px solid var(--c); }
+  .coach .head { display: flex; align-items: baseline; gap: 12px; }
+  .coach .who { font-size: 32px; font-weight: 900; color: var(--c); }
+  .coach .club { font-size: 18px; color: var(--dim); }
+  .coach .figs { margin-left: auto; font-size: 18px; }
+  .coach .figs b { font-size: 24px; }
+  .quote { font-size: 18px; line-height: 1.35; border-left: 4px solid var(--c); padding-left: 12px;
+           display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .press { font-size: 18px; font-style: italic; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dilemma { font-size: 16px; line-height: 1.3; color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2;
+             -webkit-box-orient: vertical; overflow: hidden; }
+  .dilemma b { color: var(--c); text-transform: uppercase; }
+  #chart { width: 100%; height: 190px; }
+  /* ticker */
+  #ticker { overflow: hidden; white-space: nowrap; font-size: 20px; border-top: 1px solid var(--line); display: flex; align-items: center; }
+  #ticker .tag { background: #d33; padding: 0 16px; height: 100%; display: flex; align-items: center; font-weight: 900; flex: none; }
+  #tickview { overflow: hidden; flex: 1; position: relative; height: 100%; }
+  #ticktext { position: absolute; top: 50%; transform: translateY(-50%); white-space: nowrap; }
+  #overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(11,18,32,.86); }
+  #overlay.on { display: flex; }
+  #overlay .big { font-size: 60px; font-weight: 900; text-align: center; }
+  #overlay .small { font-size: 26px; color: var(--dim); margin-top: 14px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="top">
+    <div id="brand">AI <span>KAYAK</span> LEAGUE</div>
+    <div id="when"></div>
+    <div id="status"><div id="dot"></div><div id="statustext">Connecting</div></div>
+    <div id="next"></div>
+  </div>
+  <div id="row1">
+    <div id="scene">
+      <div id="racebar"><div class="ev" id="evname">Training on the lake</div><div class="sub" id="evsub"></div>
+        <div id="lanekey"></div></div>
+      <div id="clock"></div>
+      <div id="result"></div>
+    </div>
+    <div class="panel" id="league"><h2>League table</h2><table id="table"></table></div>
+  </div>
+  <div id="row2">
+    <div class="panel coach" id="coach-claude" style="--c: var(--claude)"></div>
+    <div class="panel coach" id="coach-codex" style="--c: var(--codex)"></div>
+    <div class="panel"><h2>Points race</h2><svg id="chart" viewBox="0 0 1000 190" preserveAspectRatio="none"></svg></div>
+  </div>
+  <div id="ticker"><div class="tag">LIVE</div><div id="tickview"><div id="ticktext"></div></div></div>
+  <div id="overlay"><div><div class="big" id="ovbig"></div><div class="small" id="ovsmall"></div></div></div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const COACH = {claude: "Claude", codex: "Codex"};
+const AI_COLOR = {claude: 0xe0875a, codex: 0x3fbf9b};
+const PALETTE = [0xd94f4f, 0x4f7bd9, 0xd9c84f, 0x9b59d9, 0x59d9d9, 0xd95fb0];
+let state = null, status = null, tickerX = 0;
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; }
+function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); $("stage").style.transform = `scale(${s})`; }
+addEventListener("resize", fit); fit();
+function ord(n) { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function eventName(e) { const [g, b, d] = e.split("_"); return `${g === "M" ? "Men's" : "Women's"} ${b} ${d} m`; }
+function hex(c) { return "#" + c.toString(16).padStart(6, "0"); }
+
+// Colour per club: the two AI clubs keep theirs, the rest take a fixed palette in name order.
+function clubColors() {
+  const out = {}; if (!state) return out; let i = 0;
+  for (const r of [...state.standings].sort((a, b) => a.club.localeCompare(b.club)))
+    out[r.club] = r.coach ? AI_COLOR[r.id] : PALETTE[i++ % PALETTE.length];
+  return out;
+}
+
+// ------------------------------------------------------------------ 3D blocky lake
+const scene3 = (() => {
+  if (!window.THREE) { $("evname").textContent = "3D view needs an internet connection"; return null; }
+  const box = $("scene"), W = box.clientWidth || 1360, H = 600;
+  const renderer = new THREE.WebGLRenderer({antialias: false});
+  renderer.setPixelRatio(1); renderer.setSize(W, H); renderer.shadowMap.enabled = true;
+  box.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x8ccbf0); scene.fog = new THREE.Fog(0x8ccbf0, 160, 330);
+  const camera = new THREE.PerspectiveCamera(42, W / H, 0.5, 600);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x556644, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.position.set(-60, 120, 60); sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, {left: -140, right: 140, top: 80, bottom: -80, far: 400});
+  scene.add(sun);
+  const mat = c => new THREE.MeshLambertMaterial({color: c});
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  function block(c, sx, sy, sz, x, y, z, parent) {
+    const m = new THREE.Mesh(cube, mat(c)); m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+    m.castShadow = true; m.receiveShadow = true; (parent || scene).add(m); return m;
+  }
+  // Course: 200 blocks long, 9 lanes 4 blocks wide.
+  const LENGTH = 200, LANE = 4, LANES = 9, X0 = -100;
+  const laneZ = i => (i - 4) * LANE;
+  // water: instanced tiles that bob a little
+  const tiles = [], WX = 70, WZ = 22, TS = 4;
+  const water = new THREE.InstancedMesh(cube, new THREE.MeshLambertMaterial({color: 0x2a7fd1}), WX * WZ);
+  const dummy = new THREE.Object3D(); let k = 0;
+  for (let x = 0; x < WX; x++) for (let z = 0; z < WZ; z++) {
+    tiles.push([X0 - 20 + x * TS, (z - WZ / 2) * TS]); dummy.position.set(tiles[k][0], -0.6, tiles[k][1]);
+    dummy.scale.set(TS, 1, TS); dummy.updateMatrix(); water.setMatrixAt(k, dummy.matrix);
+    water.setColorAt(k, new THREE.Color((x + z) % 2 ? 0x2a7fd1 : 0x2f86d8)); k++;
+  }
+  water.receiveShadow = true; scene.add(water);
+  // banks, grass and blocky trees
+  block(0x5fa84a, 300, 3, 40, 0, -0.5, -64); block(0x5fa84a, 300, 3, 40, 0, -0.5, 64);
+  block(0xc9b27a, 300, 1.2, 4, 0, 0, -45); block(0xc9b27a, 300, 1.2, 4, 0, 0, 45);
+  const rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+  for (let i = 0; i < 46; i++) {
+    const x = -140 + rnd() * 280, z = (rnd() < .5 ? -1 : 1) * (52 + rnd() * 26), h = 3 + Math.floor(rnd() * 4);
+    block(0x7a5230, 1.4, h, 1.4, x, h / 2 + 1, z);
+    block(rnd() < .5 ? 0x3e8f3a : 0x4fa23f, 5, 4, 5, x, h + 3, z);
+  }
+  // clubhouse and grandstand on the far bank
+  block(0xe8e1d0, 22, 9, 12, -20, 5.5, -60); block(0xb5483c, 24, 2, 14, -20, 11, -60);
+  block(0x3d6fa3, 5, 4, 0.4, -20, 4, -53.8);
+  for (let r = 0; r < 4; r++) block(0x9aa3b5, 40, 1.4, 3, 40, 1.2 + r * 1.4, -52 - r * 3);
+  for (let i = 0; i < 26; i++) block([0xe0875a, 0x3fbf9b, 0xd94f4f, 0x4f7bd9, 0xf1c75b][i % 5], 1, 1.6, 1, 22 + i * 1.4, 3 + (i % 4) * 1.4, -52 - (i % 4) * 3);
+  // lane buoys, start and finish towers
+  for (let l = 0; l <= LANES; l++) for (let x = X0; x <= X0 + LENGTH; x += 10)
+    block(x === X0 + LENGTH ? 0xd33333 : 0xf1c75b, .8, .8, .8, x, .2, laneZ(l) - LANE / 2);
+  block(0xffffff, 1, 10, 1, X0 + LENGTH, 5, -40); block(0xffffff, 1, 10, 1, X0 + LENGTH, 5, 40);
+  block(0xd33333, 1, 1, 80, X0 + LENGTH, 10, 0); block(0x333333, 1, 6, 1, X0, 3, -40);
+  // boats: blocky kayak, paddler(s) and a turning paddle
+  function makeBoat(color, crew) {
+    const g = new THREE.Group(); const len = 6 + crew * 2;
+    block(color, len, .8, 1.3, 0, .2, 0, g); block(0x222222, len * .15, .5, .9, len / 2 - .2, .3, 0, g);
+    const paddles = [];
+    for (let i = 0; i < crew; i++) {
+      const px = (crew - 1) * 1.1 - i * 2.2;
+      block(color, 1.1, 1.4, 1.1, px, 1.3, 0, g); block(0xf0c8a0, .9, .9, .9, px, 2.4, 0, g);
+      const p = new THREE.Group(); p.position.set(px + .5, 1.6, 0); g.add(p);
+      block(0x333333, .2, .2, 4.4, 0, 0, 0, p); block(0x111111, .6, .1, .9, 0, 0, 2.2, p); block(0x111111, .6, .1, .9, 0, 0, -2.2, p);
+      paddles.push(p);
+    }
+    scene.add(g); return {g, paddles, label: null};
+  }
+  function label(text, color) {
+    const c = document.createElement("canvas"); c.width = 512; c.height = 96; const x = c.getContext("2d");
+    x.fillStyle = "rgba(11,18,32,.8)"; x.fillRect(0, 0, 512, 96); x.fillStyle = hex(color); x.fillRect(0, 0, 14, 96);
+    x.fillStyle = "#fff"; x.font = "bold 44px Segoe UI, sans-serif"; x.textBaseline = "middle"; x.fillText(text.slice(0, 20), 28, 50);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), depthTest: false}));
+    s.scale.set(13, 2.45, 1); return s;
+  }
+  let boats = [], mode = "idle", race = null, raceQueue = [], lastMeetKey = null, clock = 0;
+  function clear() { for (const b of boats) scene.remove(b.g); boats = []; }
+  function setupTraining() {
+    clear(); mode = "training"; race = null;
+    const colors = clubColors(); const clubs = Object.keys(colors);
+    clubs.forEach((club, i) => {
+      const b = makeBoat(colors[club], i % 3 === 0 ? 2 : 1); b.club = club; b.lane = i;
+      b.speed = 4 + (i % 3); b.x = X0 + 20 + i * 22; b.g.position.set(b.x, 0, laneZ(i));
+      b.label = label(club, colors[club]); b.label.position.set(0, 5.5, 0); b.g.add(b.label); boats.push(b);
+    });
+    $("evname").textContent = "Training on the lake"; $("evsub").textContent = "Next regatta: " + (state && state.next_meet ? state.next_meet.name : "-");
+    $("clock").textContent = ""; $("result").style.display = "none"; $("lanekey").style.display = "none";
+  }
+  function setupRace(m, event) {
+    clear(); mode = "race"; const colors = clubColors(); const field = m.finals[event].filter(x => x.time !== null);
+    const crew = {K1: 1, K2: 2, K4: 4}[event.split("_")[1]] || 1;
+    const best = Math.min(...field.map(x => x.time)); const scale = 16 / best;
+    // lanes: fastest in the middle, like seeded lanes
+    const order = [4, 3, 5, 2, 6, 1, 7, 0, 8];
+    field.forEach((x, i) => {
+      const b = makeBoat(colors[x.club] || 0xaaaaaa, crew); b.lane = order[i]; b.entry = x; b.done = false;
+      b.dur = x.time * scale; b.g.position.set(X0, 0, laneZ(b.lane)); boats.push(b);
+    });
+    race = {event, m, scale, start: performance.now() / 1000, best};
+    $("evname").textContent = eventName(event) + " - final"; $("evsub").textContent = `${m.name} · ${m.conditions}`;
+    // lane key instead of floating labels (they overlap in the race camera)
+    const key = $("lanekey"); key.replaceChildren();
+    [...boats].sort((a, b) => a.lane - b.lane).forEach(b => {
+      const r = el("div", null, "lk"); const sw = el("span", null, "sw"); sw.style.background = hex(colors[b.entry.club] || 0xaaaaaa);
+      r.append(el("span", `${b.lane + 1}`, "ln"), sw, el("span", `${b.entry.club} - ${b.entry.crew.map(n => n.split(" ")[1] || n).join("/")}`));
+      key.append(r);
+    });
+    key.style.display = "block";
+    $("result").style.display = "none";
+  }
+  function showResult() {
+    const r = $("result"); r.replaceChildren(); r.style.display = "block";
+    const colors = clubColors(); const medal = ["#f1c75b", "#c9d1de", "#d08a54"];
+    race.m.finals[race.event].slice(0, 5).forEach((x, i) => {
+      const row = el("div", null, "r"); const sw = el("span", null, "sw"); sw.style.background = hex(colors[x.club] || 0xaaaaaa);
+      const n = el("span", `${i + 1}. ${x.club}`); if (i < 3) n.style.color = medal[i];
+      row.append(sw, n, el("span", x.time !== null ? x.time.toFixed(2) : x.status, "t")); r.append(row);
+    });
+  }
+  function nextRace() {
+    if (!state || !state.last_meet) return setupTraining();
+    const m = state.last_meet; const key = `${m.season}-${m.week}`;
+    if (key !== lastMeetKey) { lastMeetKey = key; raceQueue = []; }
+    if (!raceQueue.length) raceQueue = Object.keys(m.finals).filter(e => m.finals[e].some(x => x.time !== null));
+    // Replay races for a few weeks after a meet, then go back to training scenes between replays.
+    const weeksSince = (state.season - m.season) * 52 + state.week - m.week;
+    if (weeksSince > 3 && mode === "race") return setupTraining();
+    if (!raceQueue.length) return setupTraining();
+    setupRace(m, raceQueue.shift());
+  }
+  let last = performance.now() / 1000, modeStart = last, angle = 0;
+  function frame() {
+    const now = performance.now() / 1000, dt = Math.min(.05, now - last); last = now; clock += dt;
+    // water bob
+    for (let i = 0; i < tiles.length; i += 1) {
+      if ((i + Math.floor(clock * 6)) % 7) continue;
+      dummy.position.set(tiles[i][0], -0.6 + Math.sin(clock * 1.7 + tiles[i][0] * .21 + tiles[i][1] * .37) * .18, tiles[i][1]);
+      dummy.scale.set(TS, 1, TS); dummy.updateMatrix(); water.setMatrixAt(i, dummy.matrix);
+    }
+    water.instanceMatrix.needsUpdate = true;
+    if (mode === "race" && race) {
+      const t = now - race.start; let lead = X0, allDone = true;
+      for (const b of boats) {
+        // a little faster start and a fade at the end, but the finish time is exact
+        const f = Math.min(1, t / b.dur); const p = Math.min(1, f + .04 * Math.sin(Math.PI * f));
+        b.g.position.x = X0 + LENGTH * p; lead = Math.max(lead, b.g.position.x);
+        for (const pd of b.paddles) pd.rotation.x = f < 1 ? Math.sin(t * 9 + b.lane) * 1.1 : .2;
+        if (f < 1) allDone = false;
+      }
+      $("clock").textContent = (Math.min(t, race.best * race.scale * 1.15) / race.scale).toFixed(1) + " s";
+      camera.position.lerp(new THREE.Vector3(lead - 30, 46, 40), .05); camera.lookAt(lead - 2, 0, 0);
+      if (allDone && !race.shown) { race.shown = now; showResult(); }
+      if (race.shown && now - race.shown > 6) nextRace();
+    } else {
+      for (const b of boats) {
+        b.x += b.speed * dt; if (b.x > X0 + LENGTH + 30) b.x = X0 - 30; b.g.position.x = b.x;
+        for (const pd of b.paddles) pd.rotation.x = Math.sin(clock * 5 + b.lane) * 1.0;
+      }
+      // slow orbit, high enough to clear the clubhouse and trees
+      angle += dt * .05; camera.position.set(Math.sin(angle) * 135, 72, Math.cos(angle) * 125); camera.lookAt(0, 0, 0);
+      if (mode !== "training") setupTraining();
+      if (now - modeStart > 45 && state && state.last_meet) { modeStart = now; nextRace(); }
+    }
+    if (mode === "race") modeStart = now;
+    renderer.render(scene, camera); requestAnimationFrame(frame);
+  }
+  return {start() { setupTraining(); frame(); }, onState(changedMeet) { if (changedMeet) nextRace(); else if (mode === "training") setupTraining(); }};
+})();
+
+// ------------------------------------------------------------------ panels
+function coachCard(cid) {
+  const box = $("coach-" + cid); box.replaceChildren();
+  const c = state.coaches[cid] || {}; const row = state.standings.find(r => r.id === cid) || {};
+  const place = state.standings.findIndex(r => r.id === cid) + 1;
+  const head = el("div", null, "head"); const figs = el("div", null, "figs");
+  figs.append(el("b", ord(place)), el("span", ` · ${row.points} pts · ${(row.medals || []).reduce((a, b) => a + b, 0)} medals · ${c.hours ?? "-"} h`));
+  head.append(el("div", COACH[cid], "who"), el("div", c.club, "club"), figs);
+  box.append(head);
+  box.append(el("div", c.reasoning || "Waiting for the first week's plan.", "quote"));
+  if (c.press) box.append(el("div", `"${c.press}"`, "press"));
+  if (c.dilemma) { const d = el("div", null, "dilemma"); d.append(el("span", "Dilemma: " + c.dilemma.text + " "), el("b", c.dilemma.choice)); box.append(d); }
+}
+function league() {
+  const t = $("table"); t.replaceChildren(); const colors = clubColors();
+  const h = el("tr"); for (const x of ["", "Club", "Season", "Total"]) { const td = el("td", x, "muted"); if (x === "Season" || x === "Total") td.classList.add("n"); h.append(td); }
+  t.append(h);
+  state.standings.forEach((r, i) => {
+    const tr = el("tr"); if (r.coach) tr.className = r.id;
+    const name = el("td", null, "name"); const sw = el("span", null, "sw"); sw.style.background = hex(colors[r.club]);
+    name.append(sw, el("span", r.club));
+    if (r.coach) { const b = el("span", r.coach, "badge"); b.style.background = hex(AI_COLOR[r.id]); name.append(b); }
+    tr.append(el("td", i + 1, "pos"), name, el("td", r.season_points, "n"), el("td", r.points, "n")); t.append(tr);
+  });
+}
+function chart() {
+  const svg = $("chart"); svg.replaceChildren(); const ns = "http://www.w3.org/2000/svg";
+  const series = state.chart.clubs, n = state.chart.weeks.length; if (n < 2) return;
+  const colors = clubColors(); let max = 1; for (const k in series) for (const v of series[k]) max = Math.max(max, v);
+  const ai = club => (state.standings.find(r => r.club === club) || {}).coach;
+  for (const [club, values] of Object.entries(series).sort((a, b) => (ai(a[0]) ? 1 : 0) - (ai(b[0]) ? 1 : 0))) {
+    const line = document.createElementNS(ns, "polyline");
+    line.setAttribute("points", values.map((v, x) => `${(x / (n - 1) * 990 + 5).toFixed(1)},${(185 - v / max * 175).toFixed(1)}`).join(" "));
+    line.setAttribute("fill", "none"); line.setAttribute("stroke", hex(colors[club]));
+    line.setAttribute("stroke-width", ai(club) ? "5" : "2"); if (!ai(club)) line.setAttribute("opacity", ".75");
+    svg.append(line);
+  }
+}
+function ticker() {
+  const items = [];
+  for (const cid of ["claude", "codex"]) for (const n of (state.coaches[cid] || {}).news || []) items.push(`${COACH[cid]}: ${n}`);
+  for (const r of state.rivals || []) items.push(`${r.club} (learning AI): ${r.text}`);
+  for (const ch of state.champions || []) items.push(`Season ${ch.season} champions: ${ch.club} (${ch.points} pts)`);
+  $("ticktext").textContent = items.length ? items.join("     •     ") :
+    "Welcome to the AI Kayak League: Claude and Codex coach rival kayak clubs against six learning AIs, one week at a time.";
+}
+function render(changedMeet) {
+  $("when").replaceChildren(el("b", `Season ${state.season} · Week ${state.week}`), el("span", `  ${state.date} · ${state.phase}`));
+  const nx = $("next"); nx.replaceChildren();
+  if (state.meet_this_week) nx.append(el("span", "Race day: "), el("b", state.meet_this_week));
+  else if (state.next_meet) nx.append(el("span", `${state.next_meet.name} in `), el("b", `${state.next_meet.weeks_away} week${state.next_meet.weeks_away === 1 ? "" : "s"}`));
+  coachCard("claude"); coachCard("codex"); league(); chart(); ticker();
+  if (scene3) scene3.onState(changedMeet);
+}
+function renderStatus() {
+  $("status").className = status.state; $("statustext").textContent = status.message;
+  const ov = $("overlay");
+  if (status.state === "break" && state) {
+    const top = state.standings[0];
+    $("ovbig").textContent = `${top.club}${top.coach ? " (" + top.coach + ")" : ""} top the table`;
+    $("ovsmall").textContent = status.message; ov.classList.add("on");
+  } else ov.classList.remove("on");
+}
+async function poll() {
+  try {
+    const [s, st] = await Promise.all([fetch("state.json", {cache: "no-store"}), fetch("status.json", {cache: "no-store"})]);
+    if (s.ok) {
+      const next = await s.json();
+      if (!state || next.updated !== state.updated) {
+        const key = m => m ? `${m.season}-${m.week}` : null;
+        const changedMeet = !state || key(next.last_meet) !== key(state.last_meet);
+        state = next; render(changedMeet);
+      }
+    }
+    if (st.ok) { status = await st.json(); renderStatus(); }
+  } catch (e) { $("statustext").textContent = "Waiting for the league to start"; }
+}
+if (scene3) scene3.start();
+setInterval(poll, 3000); poll();
+(function scroll() {
+  const t = $("ticktext"), view = $("tickview");
+  tickerX -= 2; if (tickerX < -t.offsetWidth) tickerX = view.offsetWidth; t.style.left = tickerX + "px";
+  requestAnimationFrame(scroll);
+})();
+</script>
+</body>
+</html>
