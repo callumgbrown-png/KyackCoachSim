@@ -1,7 +1,7 @@
 """Text-to-speech for the stream commentary.
 
 Two engines:
-- "edge:<voice>" (default "edge:en-GB-RyanNeural", a natural British male voice): Microsoft's neural
+- "edge:<voice>" (default "edge:en-US-BrianMultilingualNeural", a natural, upbeat male voice): Microsoft's neural
   Read Aloud voices through the edge-tts package (pip install edge-tts). Free, needs internet, and
   uses an unofficial endpoint that could change; if it fails, the Windows voice is used instead.
 - A Windows voice name (e.g. "Microsoft David Desktop"): the voices built into Windows
@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_VOICE = "edge:en-GB-RyanNeural"
+DEFAULT_VOICE = "edge:en-US-BrianMultilingualNeural"
 WINDOWS_VOICE = "Microsoft David Desktop"
 EDGE_RATE = "+6%"          # a touch brisker than normal speech, like a race commentator
 WINDOWS_RATE = 1

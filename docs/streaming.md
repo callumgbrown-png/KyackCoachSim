@@ -31,7 +31,7 @@ The coaches never see this page.
   and what's next, both AI clubs' places, their press statements (or the first sentence of their
   reasoning) and dilemma choices, their injuries, and one rival club's blunder. Each final gets an
   intro and a result line.
-- `narrator.py` speaks them. The default is a natural British neural voice, `edge:en-GB-RyanNeural`,
+- `narrator.py` speaks them. The default is a natural, upbeat neural voice, `edge:en-US-BrianMultilingualNeural`,
   using Microsoft's Edge Read Aloud voices through the `edge-tts` package (`pip install edge-tts`).
   It's free, needs internet, and uses an unofficial endpoint that Microsoft could change or block.
   If it fails, the narrator switches to the robotic but offline voices built into Windows.
