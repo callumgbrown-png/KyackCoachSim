@@ -1,19 +1,27 @@
+import copy
 import json
 import math
 import random
+import re
 import tempfile
+import threading
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 import bots
 import coaches
+import engine
 import run
 import training as tr
 import viewer
-from engine import EVENTS, FACILITIES, SKILLS, SQUAD_AGES, TURNS_PER_SEASON
+from engine import (CONDITIONS, EVENTS, FACILITIES, FORECAST_ACCURACY, JUNIOR_MAX_AGE, MAX_NEWS, MEETS,
+                    NATIONAL_POINTS, POINTS, SKILLS, SQUAD_AGES, STANDARD, TURNS_PER_SEASON, upgrade_cost,
+                    week_info)
 
 
-def play(seed, seasons=2):
+def play(seed, seasons=1):
     world = run.new_world(seed, seasons)
     record = {"seed": seed, "seasons": seasons, "demo": True, "notebooks": {}, "log": []}
     while not world.finished:
@@ -34,19 +42,33 @@ def banister(minutes, hrr, gender):
 
 
 LONG = workout("water", 10, 5, (1, 90, 0, 3))
-HEAVY_PLAN = {"week": [["long"]] * 6 + [[]], "load": [1, 1, 1, 1]}
-REST_PLAN = {"week": [[]] * 7, "load": [1, 1, 1, 1]}
-REST_WEEK = {"week": ["rest"] * 7, "load": [1, 1, 1, 1]}
+HEAVY_PLAN = {"week": [["long"]] * 6 + [[]], "load": 1.0}
+REST_PLAN = {"week": [[]] * 7, "load": 1.0}
+REST_WEEK = {"week": ["rest"] * 7, "load": 1.0}
 
 
-def block(plan, ctl=50.0, atl=50.0, history=(), gender="M", library=None):
-    return tr.simulate_block(plan, library or {"long": tr.clean_workout(LONG)}, gender, ctl, atl, list(history))
+def week(plan, ctl=50.0, atl=50.0, history=(), gender="M", done=None, library=None, atl_days=tr.ATL_DAYS):
+    library = library or {"long": tr.clean_workout(LONG)}
+    done = done or [[True] * len(day) for day in plan["week"]]
+    return tr.simulate_week(plan, library, gender, ctl, atl, list(history), done, atl_days=atl_days)
+
+
+def clear_injuries(world):
+    for club in world.clubs.values():
+        for a in club["athletes"]:
+            a["injured"] = 0
+            a["out"] = False
+            a["hurt"] = None
+
+
+def raced_ids(meet):
+    return {i for lanes in meet["events"].values() for x in lanes for i in x["crew_ids"]}
 
 
 class SimTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.world, cls.record = play(11, 3)
+        cls.world, cls.record = play(11, 2)
 
     def test_equal_start(self):
         world = run.new_world(5, 1)
@@ -68,8 +90,18 @@ class SimTests(unittest.TestCase):
         self.assertEqual(self.world.national_teams, again.national_teams)
         self.assertEqual(self.world.champions, again.champions)
 
+    def test_season_is_52_weeks(self):
+        self.assertEqual(TURNS_PER_SEASON, 52)
+        self.assertEqual(len(self.world.history), 2 * 52)
+        self.assertEqual([(h["season"], h["turn"]) for h in self.world.history],
+                         [(s, t) for s in (1, 2) for t in range(1, 53)])
+        self.assertEqual(len(self.world.results), 2 * len(MEETS))
+        self.assertEqual(len(self.world.champions), 2)
+
     def test_illegal_entries_are_refused(self):
         world = run.new_world(3, 1)
+        world.step({})
+        clear_injuries(world)
         club = world.clubs["claude"]
         men = [a["id"] for a in club["athletes"] if a["gender"] == "M"]
         woman = next(a["id"] for a in club["athletes"] if a["gender"] == "W")
@@ -81,6 +113,7 @@ class SimTests(unittest.TestCase):
         self.assertEqual(valid({"M_K1_200": [[theirs]]}), {})
         self.assertEqual(valid({"M_K1_200": [[woman]]}), {})
         self.assertEqual(valid({"M_K1_200": [[men[0]], [men[0]]]}), {"M_K1_200": [[men[0]]]})
+        self.assertEqual(valid({"M_K2_500": [[men[0], men[0]]]}), {})
         four = valid({e: [[men[0]]] for e in ("M_K1_200", "M_K1_500", "M_K1_1000")}
                      | {"M_K2_500": [men[:2]]})
         self.assertEqual(sum(men[0] in b for boats in four.values() for b in boats), 3)
@@ -93,20 +126,52 @@ class SimTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in world.clubs["claude"]["athletes"]], before)
 
     def test_squads_stay_full(self):
-        world, _ = play(21, 8)
+        world = run.new_world(21, 5)
+        first_ids = {a["id"] for c in world.clubs.values() for a in c["athletes"]}
+        while not world.finished:
+            world.step({})
         per_gender = len(SQUAD_AGES)
         for club in world.clubs.values():
             self.assertEqual(sorted(a["gender"] for a in club["athletes"]), ["M"] * per_gender + ["W"] * per_gender)
             self.assertEqual(len({a["id"] for a in club["athletes"]}), 2 * per_gender)
+        now = {a["id"] for c in world.clubs.values() for a in c["athletes"]}
+        self.assertTrue(now - first_ids, "nobody retired in 5 seasons")
 
-    def test_trials_give_two_national_places_per_race(self):
-        self.assertEqual(len(self.world.national_teams), 3)
+    def test_national_teams(self):
+        selecting = {f"{g}_{b}" for _, kind, boats in MEETS.values() for b in boats for g in "MW"}
+        self.assertEqual(len(selecting), 10)
+        self.assertEqual(len(self.world.national_teams), 2)
         for team in self.world.national_teams:
-            self.assertEqual(set(team["events"]), set(EVENTS))
-            self.assertTrue(all(len(p) == 2 for p in team["events"].values()))
-        for meet in (r for r in self.world.results if r["type"] == "trials"):
-            for lanes in meet["events"].values():
-                self.assertEqual([bool(x["points"]) for x in lanes], [True, True] + [False] * (len(lanes) - 2))
+            self.assertEqual(set(team["events"]), selecting)
+            for places in team["events"].values():
+                self.assertEqual(set(places), {"senior", "junior"})
+                self.assertTrue(all(len(p) <= 2 for p in places.values()))
+                for p in places["senior"] + places["junior"]:
+                    self.assertNotEqual(p["time"], None)
+        for meet in self.world.results:
+            selection = MEETS[meet["turn"]][2]
+            for event, lanes in meet["events"].items():
+                if event[2:] in selection:
+                    # A selection event scores only national places.
+                    for x in lanes:
+                        self.assertIn(x["points"], (0, NATIONAL_POINTS["senior"], NATIONAL_POINTS["junior"]))
+                        if x["points"]:
+                            self.assertEqual(x["reached"], "final")
+
+    def test_only_finals_score(self):
+        for meet in self.world.results:
+            selection = MEETS[meet["turn"]][2]
+            weight = 2 if meet["type"] == "championships" else 1
+            for event, lanes in meet["events"].items():
+                if event[2:] in selection:
+                    continue
+                finished_finals = [x for x in lanes if x["reached"] == "final" and x["status"] is None]
+                for x in lanes:
+                    if x["reached"] != "final" or x["status"] is not None:
+                        self.assertEqual(x["points"], 0, (event, x))
+                for x in finished_finals:
+                    expected = POINTS[x["place"] - 1] * weight if x["place"] <= len(POINTS) else 0
+                    self.assertEqual(x["points"], expected, (event, x))
 
     def test_race_format(self):
         for meet in self.world.results:
@@ -115,13 +180,322 @@ class SimTests(unittest.TestCase):
                 self.assertEqual([x["place"] for x in lanes], list(range(1, len(lanes) + 1)))
                 athletes = [i for x in lanes for i in x["crew_ids"]]
                 self.assertEqual(len(athletes), len(set(athletes)))
+                # Final lanes come first.
+                stages = [x["reached"] == "final" for x in lanes]
+                self.assertEqual(stages, sorted(stages, reverse=True))
 
     def test_times_are_plausible(self):
         limits = {"M_K1_200": (34, 52), "M_K1_1000": (205, 300), "W_K1_500": (108, 160)}
         for meet in self.world.results:
             for event, (low, high) in limits.items():
                 winner = meet["events"][event][0]
+                self.assertIsNotNone(winner["time"])
                 self.assertTrue(low < winner["time"] < high, (event, winner["time"]))
+
+    def test_observation_after_the_match(self):
+        self.assertTrue(self.world.finished)
+        obs = self.world.observation("claude")
+        json.dumps(obs, allow_nan=False)
+        self.assertEqual(obs["week"], TURNS_PER_SEASON)
+        self.assertEqual(obs["season"], 2)
+        self.assertIsNone(obs["meet_this_week"])
+
+    def test_observation_does_not_name_the_ai_seats(self):
+        # Neutral club names only help if the internal seat ids never reach a coach either.
+        for cid in self.world.clubs:
+            text = json.dumps(self.world.observation(cid)).lower()
+            for seat in run.AI_CLUBS:
+                self.assertNotIn(f'"{seat}"', text, f"club id '{seat}' visible to {cid}")
+
+    def test_observation_is_a_copy(self):
+        before = copy.deepcopy((self.world.clubs, self.world.national_teams, self.world.results))
+        obs = self.world.observation("claude")
+        club = obs["your_club"]
+        club["athletes"][0]["sprint"] = -1
+        club["facilities"]["gym"] = 99
+        club["workout_library"][next(iter(club["workout_library"]))]["sets"][0]["reps"] = 999
+        club["news"].append("injected")
+        club["crew_cohesion"]["x"] = 1
+        obs["league_table"][0]["total_points"] = 10 ** 6
+        if obs["national_team"]:
+            obs["national_team"]["events"].clear()
+        if obs["last_meet"]:
+            obs["last_meet"]["finals"].clear()
+        self.assertEqual(before, (self.world.clubs, self.world.national_teams, self.world.results))
+        self.assertNotEqual(self.world.observation("claude"), obs)
+
+
+class CalendarTests(unittest.TestCase):
+    def test_week_info_dates(self):
+        monday, race, phase = week_info(1, 1)
+        self.assertEqual(monday, date(2026, 10, 5))
+        self.assertEqual(race, date(2026, 10, 10))
+        self.assertEqual(phase, "winter")
+        self.assertEqual(week_info(2, 1)[0], date(2026, 10, 5) + timedelta(days=364))
+        for season in (1, 2, 3):
+            for w in range(1, TURNS_PER_SEASON + 1):
+                monday, race, _ = week_info(season, w)
+                self.assertEqual(monday.weekday(), 0)
+                self.assertEqual(race.weekday(), 5)
+                self.assertEqual((race - monday).days, 5)
+        self.assertEqual(week_info(1, 52)[0] + timedelta(days=7), week_info(2, 1)[0])
+
+    def test_phases_follow_the_months(self):
+        for w in range(1, TURNS_PER_SEASON + 1):
+            monday, _, phase = week_info(1, w)
+            if monday.month in (10, 11, 12, 1, 2):
+                self.assertEqual(phase, "winter", w)
+            elif monday.month in (3, 4):
+                self.assertEqual(phase, "spring", w)
+            else:
+                self.assertEqual(phase, "off-season" if w > max(MEETS) else "summer", w)
+
+    def test_meets(self):
+        self.assertEqual(MEETS[27][1], "selection")
+        self.assertEqual(set(MEETS[27][2]), {"K1_200", "K1_500", "K1_1000"})
+        self.assertEqual(MEETS[34][1], "selection")
+        self.assertEqual(set(MEETS[34][2]), {"K2_500", "K4_500"})
+        self.assertEqual(week_info(1, 27)[1].month, 4)          # K1 selection in April
+        self.assertEqual(week_info(1, 34)[1].month, 5)          # crew selection at the end of May
+        self.assertGreaterEqual(week_info(1, 34)[1].day, 25)
+        self.assertEqual([k for k, (_, t, _) in MEETS.items() if t == "championships"], [48])
+        self.assertTrue(all(1 <= w <= TURNS_PER_SEASON for w in MEETS))
+
+
+class NationalSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.world = run.new_world(3, 1)
+        self.world.turn = 27
+
+    def lane(self, cid, age, time, reached="final", status=None):
+        a = next(x for x in self.world.clubs[cid]["athletes"] if x["gender"] == "M")
+        return {"place": 0, "club": self.world.clubs[cid]["name"], "club_id": cid, "crew": [a["name"]],
+                "crew_ids": [a["id"]], "ages": [age], "time": time, "status": status, "reached": reached,
+                "points": 0}
+
+    def select(self, lanes, event="M_K1_500"):
+        report = {"events": {event: lanes}}
+        self.world._select_national_team(report, ("K1_200", "K1_500", "K1_1000"), "flat calm")
+        return self.world.national_teams[-1]["events"][event]
+
+    def test_senior_and_junior_places(self):
+        elite = EVENTS["M_K1_500"][2][0]
+        senior, junior = elite * (1 + STANDARD["senior"]), elite * (1 + STANDARD["junior"])
+        self.assertLess(senior, junior)
+        lanes = [self.lane("claude", 24, senior - 10), self.lane("codex", 17, senior - 8),
+                 self.lane("grinder", 17, senior - 5), self.lane("racer", JUNIOR_MAX_AGE + 1, senior - 4),
+                 self.lane("academy", JUNIOR_MAX_AGE, junior - 1), self.lane("cautious", 16, junior - 0.5),
+                 self.lane("engineer", 16, senior - 20, reached="heat 1"),
+                 self.lane("balanced", 16, senior - 30, status="capsized")]
+        points = {cid: c["points"] for cid, c in self.world.clubs.items()}
+        places = self.select(lanes)
+        self.assertEqual([p["club_id"] for p in places["senior"]], ["claude", "codex"])
+        self.assertEqual([p["club_id"] for p in places["junior"]], ["grinder", "academy"])
+        gained = {cid: c["points"] - points[cid] for cid, c in self.world.clubs.items()}
+        self.assertEqual(gained, {"claude": 8, "codex": 8, "grinder": 5, "academy": 5, "racer": 0,
+                                  "cautious": 0, "engineer": 0, "balanced": 0})
+        self.assertEqual([x["points"] for x in lanes], [8, 8, 5, 0, 5, 0, 0, 0])
+        squad = {a["id"]: a for c in self.world.clubs.values() for a in c["athletes"]}
+        self.assertEqual(squad[lanes[0]["crew_ids"][0]]["national"], "senior")
+        self.assertEqual(squad[lanes[2]["crew_ids"][0]]["national"], "junior")
+        self.assertIsNone(squad[lanes[3]["crew_ids"][0]]["national"])
+
+    def test_standard_can_leave_places_empty(self):
+        elite = EVENTS["M_K1_500"][2][0]
+        junior = elite * (1 + STANDARD["junior"])
+        lanes = [self.lane("claude", 25, junior - 1), self.lane("codex", 17, junior - 0.5),
+                 self.lane("grinder", 16, junior + 1)]
+        places = self.select(lanes)
+        self.assertEqual(places["senior"], [])
+        self.assertEqual([p["club_id"] for p in places["junior"]], ["codex"])
+
+    def test_one_club_can_take_both_places(self):
+        elite = EVENTS["M_K1_500"][2][0]
+        lanes = [self.lane("claude", 25, elite), self.lane("claude", 25, elite + 1),
+                 self.lane("codex", 25, elite + 2)]
+        lanes[1]["crew_ids"] = ["other"]
+        places = self.select(lanes)
+        self.assertEqual([p["club_id"] for p in places["senior"]], ["claude", "claude"])
+
+
+class FairnessTests(unittest.TestCase):
+    def test_equal_times_are_broken_by_a_seeded_draw(self):
+        world = run.new_world(13, 1)
+        winners = []
+        with mock.patch.object(engine, "round", lambda x, n=None: 100.0, create=True):
+            for turn in range(1, 30):
+                world.turn = turn
+                for event in ("M_K1_500", "W_K1_200"):
+                    field = []
+                    for cid, club in world.clubs.items():
+                        a = next(x for x in club["athletes"] if x["gender"] == event[0])
+                        field.append({"cid": cid, "number": 0, "crew": [a], "cohesion": 0})
+                    ranking = world._round(event, "flat calm", "final", field)
+                    finished = [b for b in ranking if b["status"] is None]
+                    self.assertEqual([b["tie"] for b in finished], sorted(b["tie"] for b in finished))
+                    winners.append(finished[0]["cid"])
+        self.assertGreater(len(set(winners)), 3, winners)
+        self.assertLess(winners.count(next(iter(world.clubs))), len(winners) / 2)
+
+    def test_tied_season_champion_is_drawn(self):
+        champions = []
+        for seed in range(1, 31):
+            world = run.new_world(seed, 1)
+            world.turn = TURNS_PER_SEASON          # no meets raced: every club is level
+            world.step({})
+            self.assertTrue(world.finished)
+            champions.append(world.champions[0]["club"])
+        self.assertGreater(len(set(champions)), 2, champions)
+        again = run.new_world(1, 1)
+        again.turn = TURNS_PER_SEASON
+        again.step({})
+        self.assertEqual(again.champions[0]["club"], champions[0])
+
+    def test_scouting_levels_are_independent_readings(self):
+        world = run.new_world(5, 1)
+        fractions = {}
+        for cid, club in world.clubs.items():
+            for level in range(1, 6):
+                club["facilities"]["scouting"] = level
+                width = 30 - 5 * level
+                for a in club["athletes"]:
+                    lo, hi = world.scouted_potential(club, a)
+                    self.assertEqual([lo, hi], world.scouted_potential(club, a))
+                    self.assertLessEqual(lo, a["potential"] + 0.5)
+                    self.assertGreaterEqual(hi, a["potential"] - 0.5)
+                    self.assertLessEqual(hi - lo, width + 1)
+                    if 20 < lo and hi < 99:
+                        fractions.setdefault((cid, a["id"]), {})[level] = (a["potential"] - lo) / width
+
+        def correlation(l1, l2):
+            pairs = [(f[l1], f[l2]) for f in fractions.values() if l1 in f and l2 in f]
+            n = len(pairs)
+            mx, my = sum(p[0] for p in pairs) / n, sum(p[1] for p in pairs) / n
+            cov = sum((x - mx) * (y - my) for x, y in pairs)
+            sx = math.sqrt(sum((x - mx) ** 2 for x, _ in pairs))
+            sy = math.sqrt(sum((y - my) ** 2 for _, y in pairs))
+            return cov / (sx * sy), n
+
+        for l1, l2 in ((1, 2), (1, 5), (3, 4)):
+            r, n = correlation(l1, l2)
+            self.assertGreater(n, 60)
+            self.assertLess(abs(r), 0.5, (l1, l2, r))
+
+    def test_forecast_accuracy(self):
+        right = total = 0
+        for seed in range(1, 31):
+            world = run.new_world(seed, 1)
+            for turn in range(1, TURNS_PER_SEASON + 1):
+                world.turn = turn
+                forecast = world.forecast()
+                self.assertIn(forecast, CONDITIONS)
+                self.assertEqual(forecast, world.forecast())      # stable within a week
+                right += forecast == world.conditions()
+                total += 1
+        self.assertAlmostEqual(right / total, FORECAST_ACCURACY, delta=0.05)
+
+    def test_forecast_in_observation_matches(self):
+        world = run.new_world(9, 1)
+        for turn in MEETS:
+            world.turn = turn
+            self.assertEqual(world.observation("claude")["meet_this_week"]["weather_forecast"], world.forecast())
+
+
+class AvailabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.world = run.new_world(41, 1)
+        self.club = self.world.clubs["claude"]
+        self.men = [a for a in self.club["athletes"] if a["gender"] == "M"]
+
+    def plan_for(self, athletes):
+        return {a["id"]: {"week": ["steady", "steady+gym", "rest", "drills", "steady", "gym", "rest"], "load": 1.0}
+                for a in athletes}
+
+    def test_unavailable_athlete_neither_trains_nor_races(self):
+        out, fit = self.men[0], self.men[1]
+        out["injured"], out["injury"] = 2, "knee"
+        self.world.turn = 31
+        self.assertEqual(self.world.observation("claude")["your_club"]["athletes"][0]["unavailable_weeks"], 2)
+        self.world.step({"claude": {"plans": self.plan_for([out, fit]),
+                                    "entries": {"M_K1_200": [[out["id"]]], "M_K1_500": [[fit["id"]]]}}})
+        self.assertEqual(out["load_log"]["weekly_trimp"], 0)
+        self.assertEqual(out["load_log"]["sessions_missed"], 6)
+        self.assertNotIn(out["id"], raced_ids(self.world.results[-1]))
+        self.assertTrue(any("already unavailable" in n for n in self.club["news"]))
+        if fit["hurt"] is None:
+            self.assertIn(fit["id"], raced_ids(self.world.results[-1]))
+        self.assertEqual(out["injured"], 1)             # the countdown drops at the end of the week
+        self.world.step({})
+        self.assertEqual(out["load_log"]["weekly_trimp"], 0)
+        self.assertEqual(out["injured"], 0)
+        self.world.step({})
+        if out["hurt"] != "ill":
+            self.assertGreater(out["load_log"]["weekly_trimp"], 0)
+
+    def test_injured_this_week_cannot_race(self):
+        a = self.men[1]
+        self.world.turn = 31
+        with mock.patch.object(tr, "injury_risk", lambda *args: 1.0):
+            self.world.step({"claude": {"plans": self.plan_for([a]), "entries": {"M_K1_500": [[a["id"]]]}}})
+        self.assertEqual(self.world.results[-1]["events"]["M_K1_500"], [])
+        if a["hurt"] == "ill":
+            self.skipTest("fell ill first")
+        self.assertEqual(a["hurt"], "injured")
+        self.assertGreater(a["load_log"]["weekly_trimp"], 0)    # trained this week before getting hurt
+        self.assertTrue(any("fell ill or was injured this week" in n for n in self.club["news"]))
+        length = a["injured"]
+        self.assertIn(length, range(1, 9))
+        self.assertTrue(any(f"out for {length} week(s)" in n for n in self.club["news"]))
+        view = next(x for x in self.world.observation("claude")["your_club"]["athletes"] if x["id"] == a["id"])
+        self.assertEqual(view["unavailable_weeks"], length)
+        self.assertEqual(view["injury"], a["injury"])
+        self.world.step({})
+        self.assertEqual(a["load_log"]["weekly_trimp"], 0)
+        self.assertEqual(a["injured"], length - 1)
+
+    def test_ill_this_week_cannot_race(self):
+        self.world.step({})
+        clear_injuries(self.world)
+        a = self.men[2]
+        a["hurt"] = "ill"
+        valid = self.world._entries(self.club, self.world._sanitise({"entries": {"M_K1_200": [[a["id"]]]}}))
+        self.assertEqual(valid, {})
+        self.assertTrue(any("fell ill or was injured this week" in n for n in self.club["news"]))
+
+
+class ClubLimitTests(unittest.TestCase):
+    def test_one_upgrade_per_week(self):
+        world = run.new_world(3, 1)
+        club = world.clubs["claude"]
+        club["money"] = 10 ** 6
+        world.step({"claude": {"upgrades": ["gym", "boats", "physio", "rocket"]}})
+        self.assertEqual(club["facilities"], {f: 2 if f == "gym" else 1 for f in FACILITIES})
+        self.assertEqual(sum("refused" in n for n in club["news"]), 2)
+        self.assertTrue(any("Unknown facility" in n for n in club["news"]))
+        world.step({"claude": {"upgrades": ["boats"]}})
+        self.assertEqual(club["facilities"]["boats"], 2)
+        club["facilities"]["gym"] = 5
+        world.step({"claude": {"upgrades": ["gym"]}})
+        self.assertEqual(club["facilities"]["gym"], 5)
+
+    def test_upgrade_needs_money(self):
+        world = run.new_world(3, 1)
+        club = world.clubs["claude"]
+        club["money"] = upgrade_cost(1) - 1
+        world.step({"claude": {"upgrades": ["gym"]}})
+        self.assertEqual(club["facilities"]["gym"], 1)
+
+    def test_news_is_capped(self):
+        world = run.new_world(3, 1)
+        world.turn = 31
+        club = world.clubs["claude"]
+        decision = {"workouts": {f"bad{i}": {"mode": "x"} for i in range(40)},
+                    "plans": {a["id"]: {"week": ["nope"] * 7} for a in club["athletes"]},
+                    "entries": {e: [["nobody"], ["nobody"]] for e in EVENTS},
+                    "upgrades": [f"rocket{i}" for i in range(10)]}
+        world.step({"claude": decision})
+        self.assertEqual(len(club["news"]), MAX_NEWS)
+        self.assertLessEqual(len(world.observation("claude")["your_club"]["news"]), MAX_NEWS)
 
 
 class CoachTests(unittest.TestCase):
@@ -132,18 +506,115 @@ class CoachTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             coaches.extract_json("no idea")
 
+    def test_reply_with_only_one_key(self):
+        self.assertEqual(coaches.extract_json('{"entries": {"M_K1_200": [["A1"]]}}'),
+                         {"entries": {"M_K1_200": [["A1"]]}})
+        self.assertEqual(coaches.extract_json('{"upgrades": ["gym"]}'), {"upgrades": ["gym"]})
+        self.assertEqual(coaches.extract_json('{"reasoning": "rest week"}'), {"reasoning": "rest week"})
+
+    def test_non_finite_numbers_become_null(self):
+        got = coaches.extract_json('{"plans": {"A1": {"load": NaN, "x": Infinity, "y": 1e999}}}')
+        self.assertEqual(got["plans"]["A1"], {"load": None, "x": None, "y": None})
+
+    def test_reply_length_cap(self):
+        late = " " * coaches.MAX_REPLY + '{"reasoning": "too late"}'
+        with self.assertRaises(ValueError):
+            coaches.extract_json(late)
+        early = '{"reasoning": "fine"}' + "x" * (coaches.MAX_REPLY * 3)
+        self.assertEqual(coaches.extract_json(early), {"reasoning": "fine"})
+
     def test_obsolete_training_reply_is_not_a_decision(self):
         with self.assertRaises(ValueError):
             coaches.extract_json('{"training": {}}')
 
     def test_prompt_does_not_ask_for_obsolete_training_key(self):
-        # The engine ignores "training", so the reply format must not ask coaches to send it.
         self.assertNotIn('"training":', coaches.RULES)
+
+    def test_rules_text(self):
+        self.assertIn("MORALE", coaches.RULES)
+        self.assertIn(f"{int(FORECAST_ACCURACY * 100)}%", coaches.RULES)
+        self.assertIn("WEEK", coaches.RULES)
+        self.assertIn(str(TURNS_PER_SEASON), coaches.RULES)
+        self.assertIn(f"{tr.LOAD_RANGE[0]}-{tr.LOAD_RANGE[1]}", coaches.RULES)
+
+    def test_prompt_stays_short(self):
+        world = run.new_world(11, 1)
+        record = {"seed": 11, "seasons": 1, "demo": True, "notebooks": {}, "log": []}
+        longest = (0, 0)
+        while not world.finished:
+            for cid in run.AI_CLUBS:
+                size = len(coaches.build_prompt(world.observation(cid), "n" * coaches.NOTEBOOK_LIMIT))
+                longest = max(longest, (size, world.turn))
+            run.play_turn(world, record, True, {})
+        self.assertLess(longest[0], 20_000, f"prompt of {longest[0]} characters in week {longest[1]}")
 
     def test_codex_tool_use_is_rejected(self):
         coaches.audit_codex('{"type":"item.completed","item":{"type":"agent_message"}}\nnoise')
         with self.assertRaises(RuntimeError):
             coaches.audit_codex('{"type":"item.completed","item":{"type":"command_execution"}}')
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        self.world = run.new_world(7, 1)
+        self.record = {"seed": 7, "seasons": 1, "demo": False, "notebooks": {"claude": "", "codex": ""},
+                       "log": []}
+        self.models = {"claude": None, "codex": None}
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def fake(self, answers):
+        def ai_decide(kind, obs, notebook, model=None):
+            with self.lock:
+                self.calls.append(kind)
+            return answers[kind]
+        return mock.patch.object(coaches, "ai_decide", ai_decide)
+
+    def test_failed_seat_is_asked_again_and_the_other_answer_kept(self):
+        first = {"reasoning": "claude first", "notebook": "claude note"}
+        with self.fake({"claude": (first, None), "codex": (None, "RuntimeError: boom")}):
+            entry = run.play_turn(self.world, self.record, False, self.models)
+        self.assertEqual(sorted(self.calls), ["claude", "codex"])
+        self.assertEqual(set(entry["errors"]), {"codex"})
+        self.assertNotIn("decisions", entry)
+        self.assertEqual((self.world.season, self.world.turn), (1, 1))
+        self.assertEqual(self.world.history, [])
+        self.assertEqual(self.record["pending"], {"season": 1, "turn": 1, "decisions": {"claude": first}})
+        self.assertEqual(self.record["notebooks"]["claude"], "")
+        # Saved and resumed: only the failed seat is asked, and the kept answer is used.
+        self.record = json.loads(json.dumps(self.record))
+        self.calls.clear()
+        with self.fake({"claude": ({"reasoning": "a second try"}, None),
+                        "codex": ({"reasoning": "codex"}, None)}):
+            entry = run.play_turn(self.world, self.record, False, self.models)
+        self.assertEqual(self.calls, ["codex"])
+        self.assertEqual(entry["errors"], {})
+        self.assertEqual(entry["decisions"]["claude"], first)
+        self.assertEqual(entry["decisions"]["codex"], {"reasoning": "codex"})
+        self.assertEqual(self.world.turn, 2)
+        self.assertFalse(self.record.get("pending"))
+        self.assertEqual(self.record["notebooks"]["claude"], "claude note")
+
+    def test_both_seats_failing_keeps_nothing(self):
+        with self.fake({"claude": (None, "x"), "codex": (None, "y")}):
+            entry = run.play_turn(self.world, self.record, False, self.models)
+        self.assertEqual(set(entry["errors"]), {"claude", "codex"})
+        self.assertEqual(self.record["pending"]["decisions"], {})
+        self.assertEqual(self.world.turn, 1)
+
+    def test_stale_pending_answer_is_dropped(self):
+        self.record["pending"] = {"season": 1, "turn": 5, "decisions": {"claude": {"reasoning": "old"}}}
+        with self.fake({"claude": ({"reasoning": "new"}, None), "codex": ({"reasoning": "c"}, None)}):
+            entry = run.play_turn(self.world, self.record, False, self.models)
+        self.assertEqual(sorted(self.calls), ["claude", "codex"])
+        self.assertEqual(entry["decisions"]["claude"], {"reasoning": "new"})
+
+    def test_neutral_ai_club_names(self):
+        names = list(run.AI_CLUBS.values())
+        bot_names = [p["name"] for p in bots.PERSONALITIES.values()]
+        self.assertEqual(len(set(names + bot_names)), len(names + bot_names))
+        for name in names:
+            self.assertIsNone(re.search(r"claude|codex|anthropic|openai|gpt|\bai\b|robot|bot\b", name, re.I), name)
 
 
 class TrimpTests(unittest.TestCase):
@@ -163,7 +634,6 @@ class TrimpTests(unittest.TestCase):
         self.assertAlmostEqual(tr.trimp(w, "W"), 99.309, delta=0.01)
 
     def test_intervals_with_rests_warmup_and_cooldown(self):
-        # 4 reps have 3 rests; warm-up and cool-down are zone 1 (0.55).
         self.check(workout("water", 10, 5, (4, 5, 2, 4)), [(15, 0.55), (20, 0.85), (6, 0.50)])
 
     def test_single_rep_has_no_rest(self):
@@ -185,13 +655,16 @@ class TrimpTests(unittest.TestCase):
     def test_duration(self):
         self.assertAlmostEqual(tr.duration(tr.clean_workout(workout("water", 10, 5, (4, 5, 2, 4)))), 41)
 
-    def test_block_weekly_trimp_scales_with_load_factors(self):
-        w = tr.clean_workout(LONG)
-        plan = {"week": [["long", "long"], [], ["long"], [], [], [], []], "load": [1.0, 0.5, 1.2, 0.3]}
-        for gender in ("M", "W"):
-            result = block(plan, gender=gender)
-            for got, factor in zip(result["weekly_trimp"], plan["load"]):
-                self.assertAlmostEqual(got, 3 * factor * tr.trimp(w, gender))
+    def test_gym_zone_strength_stimulus(self):
+        got = []
+        for zone in (1, 2, 3, 4):
+            w = tr.clean_workout(workout("gym", 10, 5, (5, 6, 3, zone)))
+            s = tr.stimulus(w)
+            self.assertAlmostEqual(s["strength"], 30 * tr.GYM_ZONE[zone])
+            self.assertEqual((s["endurance"], s["technique"], s["sprint"]), (0, 0, 0))
+            got.append(s["strength"])
+        self.assertEqual(got, sorted(got))
+        self.assertEqual(tr.clean_workout(workout("gym", 0, 0, (1, 5, 0, 5)))["sets"][0]["zone"], 4)
 
 
 class CleanWorkoutTests(unittest.TestCase):
@@ -244,7 +717,6 @@ class CleanWorkoutTests(unittest.TestCase):
                     w = workout("water", 5, 5, (3, 4, 1, 3))
                     (w if field.endswith(("warmup_min", "cooldown_min")) else w["sets"][0])[field] = value
                     out = tr.clean_workout(w)
-                    # A huge rep count or length is clamped to its maximum, which may make the session too long.
                     if not (value == 1e308 and field in ("reps", "work_min")):
                         self.assertIsNotNone(out)
                     self.assert_safe(out)
@@ -254,7 +726,6 @@ class CleanWorkoutTests(unittest.TestCase):
         self.assert_safe(tr.clean_workout(workout("water", nan, nan, (nan, nan, nan, nan))))
 
     def test_integer_too_large_for_float(self):
-        # json.loads turns a long run of digits into an int that cannot be converted to float.
         for field in ("reps", "work_min", "rest_min", "zone", "warmup_min", "cooldown_min"):
             with self.subTest(field=field):
                 w = workout("water", 5, 5, (3, 4, 1, 3))
@@ -301,16 +772,16 @@ class CleanPlanTests(unittest.TestCase):
 
     def test_not_a_plan(self):
         for bad in CleanWorkoutTests.HOSTILE + [{"week": "aaaaaaa"}, {"week": ["a"] * 6},
-                                                {"week": ["a"] * 8}, {"week": {}}, {"load": [1] * 4}]:
+                                                {"week": ["a"] * 8}, {"week": {}}, {"load": 1.0}]:
             with self.subTest(bad=bad):
                 plan, problems = tr.clean_plan(bad, self.LIB)
                 self.assertIsNone(plan)
                 self.assertTrue(problems)
 
     def test_hostile_days_become_rest(self):
-        week = [None, 5, float("nan"), ["a"], {"a": 1}, True, "rest"]
-        plan, problems = tr.clean_plan({"week": week}, self.LIB)
-        self.assertEqual(plan, {"week": [[]] * 7, "load": [1.0] * 4})
+        week_ = [None, 5, float("nan"), ["a"], {"a": 1}, True, "rest"]
+        plan, problems = tr.clean_plan({"week": week_}, self.LIB)
+        self.assertEqual(plan, {"week": [[]] * 7, "load": 1.0})
         self.assertEqual(problems, [])
 
     def test_sessions_per_day_and_unknown_names(self):
@@ -321,28 +792,34 @@ class CleanPlanTests(unittest.TestCase):
         self.assertEqual(len(problems), 2)
         self.assertTrue(all(len(p) < 100 for p in problems))
 
-    def test_hostile_load_factors(self):
-        low, high = tr.WEEK_FACTOR_RANGE
+    def test_hostile_load(self):
+        low, high = tr.LOAD_RANGE
         for raw in CleanWorkoutTests.HOSTILE + [[float("nan")] * 4, [[], {}, None, "2"], [True] * 4,
-                                                [1e308, -1e308, 999, -999], [1] * 100, [0.5]]:
+                                                [1e308, -1e308], [1] * 100, [0.5], 10 ** 400, [10 ** 400]]:
             with self.subTest(raw=raw):
                 plan, _ = tr.clean_plan({"week": ["a"] * 7, "load": raw}, self.LIB)
-                self.assertEqual(len(plan["load"]), 4)
-                self.assertTrue(all(math.isfinite(f) and low <= f <= high for f in plan["load"]), plan)
+                self.assertTrue(isinstance(plan["load"], (int, float)) and not isinstance(plan["load"], bool))
+                self.assertTrue(math.isfinite(plan["load"]) and low <= plan["load"] <= high, plan)
+                json.dumps(plan, allow_nan=False)
 
-    def test_load_factors_clamped_and_padded(self):
-        low, high = tr.WEEK_FACTOR_RANGE
-        plan, _ = tr.clean_plan({"week": ["a"] * 7, "load": [1e308, -5]}, self.LIB)
-        self.assertEqual(plan["load"], [high, low, 1.0, 1.0])
+    def test_load_is_one_clamped_number(self):
+        low, high = tr.LOAD_RANGE
+        self.assertEqual(tr.LOAD_RANGE, (0.3, 1.4))
+        cases = {0.8: 0.8, 1e308: high, -5: low, 0.333: 0.33, "1.2": 1.0, None: 1.0, float("nan"): 1.0}
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(tr.clean_plan({"week": ["a"] * 7, "load": raw}, self.LIB)[0]["load"], expected)
+        self.assertEqual(tr.clean_plan({"week": ["a"] * 7}, self.LIB)[0]["load"], 1.0)
 
-    def test_integer_load_too_large_for_float(self):
-        plan, _ = tr.clean_plan({"week": ["a"] * 7, "load": [10 ** 400, 1, 1, 1]}, self.LIB)
-        self.assertEqual(len(plan["load"]), 4)
+    def test_load_list_uses_first_value(self):
+        for raw, expected in (([0.6, 1.4, 1.4, 1.4], 0.6), ([9], 1.4), ([], 1.0), (["x", 0.5], 1.0)):
+            with self.subTest(raw=raw):
+                self.assertEqual(tr.clean_plan({"week": ["a"] * 7, "load": raw}, self.LIB)[0]["load"], expected)
 
 
 class LibraryAndPlanTests(unittest.TestCase):
     def setUp(self):
-        self.world = run.new_world(17, 2)
+        self.world = run.new_world(17, 1)
         self.club = self.world.clubs["claude"]
 
     def step(self, decision=None):
@@ -350,14 +827,14 @@ class LibraryAndPlanTests(unittest.TestCase):
             a["injured"] = 0
         self.world.step({"claude": decision or {}})
 
-    def expected_weeks(self, athlete, names_by_day, factors):
-        weekly = sum(tr.trimp(self.club["library"][n], athlete["gender"]) for day in names_by_day for n in day)
-        return [round(weekly * f) for f in factors]
+    def expected_week(self, athlete, names_by_day, load):
+        return round(sum(tr.trimp(self.club["library"][n], athlete["gender"]) for day in names_by_day
+                         for n in day) * load)
 
     def test_workouts_persist_and_plans_repeat_with_their_load(self):
         man = next(a for a in self.club["athletes"] if a["gender"] == "M")
         woman = next(a for a in self.club["athletes"] if a["gender"] == "W")
-        plan = {"week": ["mine", "rest", "mine+mine", "rest", "mine", "rest", "rest"], "load": [1.1, 0.9, 0.7, 0.4]}
+        plan = {"week": ["mine", "rest", "mine+mine", "rest", "mine", "rest", "rest"], "load": 0.7}
         days = [["mine"], ["mine", "mine"], ["mine"]]
         self.step({"workouts": {"mine": LONG}, "plans": {man["id"]: plan, woman["id"]: plan}})
         for turn in range(4):
@@ -367,7 +844,9 @@ class LibraryAndPlanTests(unittest.TestCase):
                 self.assertIn("mine", view["workout_library"])
                 for a in (man, woman):
                     self.assertEqual(view["current_plans"][a["id"]], plan)
-                    self.assertEqual(a["load_log"]["weekly_trimp"], self.expected_weeks(a, days, plan["load"]))
+                    if a["load_log"]["sessions_missed"] == 0:
+                        self.assertEqual(a["load_log"]["weekly_trimp"], self.expected_week(a, days, 0.7))
+                        self.assertEqual(a["load_log"]["minutes"], round(4 * tr.duration(self.club["library"]["mine"]) * 0.7))
                 self.step()
 
     def test_redefining_a_workout_changes_repeated_plans(self):
@@ -375,11 +854,11 @@ class LibraryAndPlanTests(unittest.TestCase):
         self.step({"workouts": {"mine": LONG}, "plans": {a["id"]: {"week": ["mine"] + ["rest"] * 6}}})
         first = a["load_log"]["weekly_trimp"]
         self.step({"workouts": {"mine": workout("water", 0, 0, (1, 20, 0, 1))}})
-        self.assertLess(a["load_log"]["weekly_trimp"][0], first[0])
+        self.assertLess(a["load_log"]["weekly_trimp"], first)
 
     def test_invalid_updates_keep_the_old_workout_and_plan(self):
         a = self.club["athletes"][0]
-        plan = {"week": ["mine"] + ["rest"] * 6, "load": [1, 1, 1, 1]}
+        plan = {"week": ["mine"] + ["rest"] * 6, "load": 1.0}
         self.step({"workouts": {"mine": LONG}, "plans": {a["id"]: plan}})
         self.step({"workouts": {"mine": {"mode": []}, "rest": LONG, "x+y": LONG, "  ": LONG},
                    "plans": {a["id"]: {"week": ["mine"]}}})
@@ -402,56 +881,132 @@ class LibraryAndPlanTests(unittest.TestCase):
         self.step({"workouts": {"keep": LONG}, "plans": {a["id"]: {"week": ["keep"] * 7}}})
         for i in range(tr.MAX_WORKOUTS * 2):
             self.step({"workouts": {f"spare{i}": LONG}})
-            if self.world.finished:
-                break
             self.assertIn("keep", self.club["library"])
             self.assertLessEqual(len(self.club["library"]), tr.MAX_WORKOUTS)
 
     def test_full_replacement_library_does_not_orphan_saved_plans(self):
-        # Fill the library with workouts in use, then send a full set of new ones without new plans.
         a = self.club["athletes"][0]
         old = [f"old{i}" for i in range(tr.MAX_WORKOUTS)]
-        week = ["+".join(old[i:i + 2]) or "rest" for i in range(0, 14, 2)]
-        self.step({"workouts": {n: LONG for n in old}, "plans": {a["id"]: {"week": week}}})
+        week_ = ["+".join(old[i:i + 2]) or "rest" for i in range(0, 14, 2)]
+        self.step({"workouts": {n: LONG for n in old}, "plans": {a["id"]: {"week": week_}}})
         self.step({"workouts": {f"new{i}": LONG for i in range(tr.MAX_WORKOUTS)}})
         self.step()
         used = {n for day in self.club["plans"][a["id"]]["week"] for n in day}
         self.assertLessEqual(used, set(self.club["library"]))
 
     def test_full_replacement_library_keeps_default_programme_training(self):
-        # Athletes with no plan of their own must not silently stop training.
         self.step({"workouts": {f"new{i}": LONG for i in range(tr.MAX_WORKOUTS)}})
-        self.assertTrue(all(sum(a["load_log"]["weekly_trimp"]) > 0 for a in self.club["athletes"]))
+        for a in self.club["athletes"]:
+            if a["load_log"]["sessions_missed"] == 0:
+                self.assertGreater(a["load_log"]["weekly_trimp"], 0, a["id"])
+        self.assertGreater(sum(a["load_log"]["weekly_trimp"] > 0 for a in self.club["athletes"]), 15)
 
 
 class LoadModelTests(unittest.TestCase):
+    def test_weekly_trimp_scales_with_load(self):
+        w = tr.clean_workout(LONG)
+        for load in (0.3, 0.75, 1.0, 1.4):
+            plan = {"week": [["long", "long"], [], ["long"], [], [], [], []], "load": load}
+            for gender in ("M", "W"):
+                out = week(plan, gender=gender)
+                self.assertAlmostEqual(out["weekly_trimp"], 3 * load * tr.trimp(w, gender))
+                self.assertAlmostEqual(out["minutes"], 3 * load * tr.duration(w))
+                self.assertAlmostEqual(out["mean_daily"], out["weekly_trimp"] / 7)
+                self.assertEqual(len(out["days"]), 7)
+
+    def test_ctl_and_atl_follow_daily_load(self):
+        w = tr.clean_workout(LONG)
+        out = week(HEAVY_PLAN, 40, 60, atl_days=5.5)
+        ctl, atl = 40.0, 60.0
+        for d in range(7):
+            load = tr.trimp(w, "M") if d < 6 else 0.0
+            ctl += (load - ctl) * (1 - math.exp(-1 / tr.CTL_DAYS))
+            atl += (load - atl) * (1 - math.exp(-1 / 5.5))
+        self.assertAlmostEqual(out["ctl"], ctl)
+        self.assertAlmostEqual(out["atl"], atl)
+
+    def test_shorter_fatigue_average_recovers_faster(self):
+        slow = week(REST_PLAN, 80, 80)
+        fast = week(REST_PLAN, 80, 80, atl_days=tr.ATL_DAYS - 1)
+        self.assertLess(fast["atl"], slow["atl"])
+        self.assertAlmostEqual(fast["ctl"], slow["ctl"])
+
+    def test_missed_sessions_add_no_load(self):
+        w = tr.clean_workout(LONG)
+        plan = {"week": [["long", "long"], [], ["long"], [], [], [], []], "load": 1.0}
+        done = [[True, False], [], [False], [], [], [], []]
+        out = week(plan, done=done)
+        self.assertAlmostEqual(out["weekly_trimp"], tr.trimp(w, "M"))
+        self.assertAlmostEqual(out["minutes"], tr.duration(w))
+        self.assertEqual([s["done"] for s in out["sessions"]], [True, False, False])
+        nothing = week(plan, done=[[False] * len(d) for d in plan["week"]])
+        self.assertEqual(nothing["weekly_trimp"], 0)
+        self.assertTrue(all(v == 0 for v in nothing["stimulus"].values()))
+        self.assertEqual(nothing["minutes"], 0)
+
     def test_atl_reacts_faster_than_ctl_to_more_load(self):
-        out = block(HEAVY_PLAN, 40, 40)
+        out = week(HEAVY_PLAN, 40, 40)
         self.assertGreater(out["ctl"], 40)
         self.assertGreater(out["atl"] - 40, out["ctl"] - 40)
 
     def test_atl_reacts_faster_than_ctl_to_rest(self):
-        out = block(REST_PLAN, 60, 60)
+        out = week(REST_PLAN, 60, 60)
         self.assertLess(out["ctl"], 60)
         self.assertGreater(60 - out["atl"], 60 - out["ctl"])
 
     def test_taper_gives_positive_form(self):
         ctl = atl = 40.0
         history = []
-        for _ in range(3):
-            out = block(HEAVY_PLAN, ctl, atl, history)
+        for _ in range(8):
+            out = week(HEAVY_PLAN, ctl, atl, history)
             ctl, atl, history = out["ctl"], out["atl"], out["history"]
-        taper = block({"week": HEAVY_PLAN["week"], "load": [0.8, 0.6, 0.4, 0.3]}, ctl, atl, history)
+        taper = week({"week": HEAVY_PLAN["week"], "load": 0.3}, ctl, atl, history)
         self.assertGreater(taper["ctl"] - taper["atl"], 0)
         self.assertGreater(taper["ctl"] - taper["atl"], ctl - atl)
         tol = 100
         self.assertLess(tr.fatigue_index(taper["ctl"], taper["atl"], tol), tr.fatigue_index(ctl, atl, tol))
 
     def test_rest_gives_no_load_or_stimulus(self):
-        out = block(REST_PLAN)
-        self.assertEqual(out["weekly_trimp"], [0, 0, 0, 0])
+        out = week(REST_PLAN)
+        self.assertEqual(out["weekly_trimp"], 0)
         self.assertTrue(all(v == 0 for v in out["stimulus"].values()))
         self.assertEqual(out["monotony"], 0)
+
+    def test_monotony(self):
+        same = {"week": [["long"]] * 7, "load": 1.0}
+        self.assertEqual(week(same)["monotony"], 6.0)
+        varied = week(HEAVY_PLAN)["monotony"]
+        self.assertTrue(0 < varied < 6.0)
+
+    def test_ratio_uses_previous_three_weeks(self):
+        out = week(HEAVY_PLAN, history=[5000, 400, 400, 1000])
+        self.assertAlmostEqual(out["ratio"], out["weekly_trimp"] / 600)
+        self.assertEqual(out["history"], [400, 1000, out["weekly_trimp"]])
+
+    def test_ratio_baseline_floor(self):
+        out = week(HEAVY_PLAN, history=[10, 10, 10])
+        self.assertAlmostEqual(out["ratio"], out["weekly_trimp"] / tr.BASELINE_FLOOR)
+        rest = week(REST_PLAN, history=[0, 0, 0])
+        self.assertEqual(rest["ratio"], 0)
+        first = week(HEAVY_PLAN, history=[])
+        self.assertAlmostEqual(first["ratio"], 1.0)
+        small = week({"week": [["long"]] + [[]] * 6, "load": 0.3}, history=[])
+        self.assertAlmostEqual(small["ratio"], small["weekly_trimp"] / tr.BASELINE_FLOOR)
+
+    def test_load_spike_shows_in_ratio(self):
+        history = week(HEAVY_PLAN)["history"] * 3
+        steady = week(HEAVY_PLAN, history=history)
+        spike = week(HEAVY_PLAN, history=[w * 0.3 for w in history])
+        self.assertAlmostEqual(steady["ratio"], 1.0)
+        self.assertGreater(spike["ratio"], steady["ratio"])
+
+    def test_counts_sprint_and_gym_minutes(self):
+        library = {"spr": tr.clean_workout(workout("water", 10, 5, (10, 0.5, 2, 6), (2, 4, 1, 4))),
+                   "gym": tr.clean_workout(workout("gym", 10, 5, (5, 6, 3, 3)))}
+        plan = {"week": [["spr", "gym"], ["spr"]] + [[]] * 5, "load": 0.5}
+        out = week(plan, library=library)
+        self.assertAlmostEqual(out["sprint_minutes"], 2 * 5 * 0.5)
+        self.assertAlmostEqual(out["gym_minutes"], 30 * 0.5)
 
     def test_rest_weeks_cause_detraining(self):
         world = run.new_world(23, 1)
@@ -465,33 +1020,73 @@ class LoadModelTests(unittest.TestCase):
             for skill in SKILLS:
                 self.assertLess(a[skill], old[skill], (a["id"], skill))
 
-    def test_load_spike_shows_in_peak_ratio(self):
-        steady = block(HEAVY_PLAN)
-        history = steady["history"]
-        steady = block(HEAVY_PLAN, history=history)
-        spike = block(HEAVY_PLAN, history=[w * 0.3 for w in history])
-        self.assertGreater(spike["peak_ratio"], steady["peak_ratio"])
+    def test_tolerance(self):
+        self.assertLess(tr.tolerance(16, 1), tr.tolerance(23, 1))
+        self.assertLess(tr.tolerance(23, 1), tr.tolerance(23, 5))
+        self.assertLess(tr.tolerance(35, 1), tr.tolerance(30, 1))
+        self.assertEqual(tr.SEX_LOAD["M"], 1.0)
+        self.assertAlmostEqual(tr.SEX_LOAD["W"], banister(1, 0.65, "W") / banister(1, 0.65, "M"))
+        self.assertAlmostEqual(tr.SEX_LOAD["W"], 1.142, delta=0.01)
+        for age in (16, 20, 28, 33):
+            self.assertAlmostEqual(tr.tolerance(age, 2, "W"), tr.tolerance(age, 2, "M") * tr.SEX_LOAD["W"])
+        self.assertEqual(tr.tolerance(20, 1), tr.tolerance(20, 1, "M"))
 
-    def test_load_spikes_raise_injury_risk(self):
-        base = {"peak_ratio": 1.0, "mean_daily": 50, "sprint_minutes": 0, "gym_minutes": 0}
-        risks = [tr.injury_risk({**base, "peak_ratio": r}, 100, 1.0, 1) for r in (1.0, 2.0, 2.5)]
-        self.assertLess(risks[0], risks[1])
-        self.assertLess(risks[1], risks[2])
-
-    def test_other_injury_risk_factors_and_bounds(self):
-        base = {"peak_ratio": 1.0, "mean_daily": 50, "sprint_minutes": 0, "gym_minutes": 0}
-        normal = tr.injury_risk(base, 100, 1.0, 1)
-        for key, value in (("mean_daily", 200), ("sprint_minutes", 1000), ("gym_minutes", 3000)):
-            self.assertGreater(tr.injury_risk({**base, key: value}, 100, 1.0, 1), normal, key)
-        self.assertGreater(tr.injury_risk(base, 100, 1.5, 1), normal)
-        self.assertLess(tr.injury_risk(base, 100, 1.0, 5), normal)
-        extreme = {"peak_ratio": 1e9, "mean_daily": 1e9, "sprint_minutes": 1e9, "gym_minutes": 1e9}
-        self.assertTrue(0 <= tr.injury_risk(extreme, 1, 1.5, 1) <= 1)
-
-    def test_fatigue_index_is_bounded_and_juniors_tolerate_less(self):
+    def test_fatigue_index_is_bounded(self):
         self.assertEqual(tr.fatigue_index(0, 1e9, 100), 100)
         self.assertEqual(tr.fatigue_index(1e9, 0, 100), 0)
-        self.assertLess(tr.tolerance(16, 1), tr.tolerance(23, 1))
+
+
+class InjuryTests(unittest.TestCase):
+    BASE = {"minutes": 600, "ratio": 1.0, "mean_daily": 50, "sprint_minutes": 0, "gym_minutes": 0}
+
+    def risk(self, gender="M", niggle=False, tol=100, fragility=1.0, physio=1, **changes):
+        return tr.injury_risk({**self.BASE, **changes}, tol, fragility, physio, gender, niggle)
+
+    def test_base_rate_per_training_hour(self):
+        self.assertEqual(tr.INJURY_PER_1000H, {"M": 0.74, "W": 1.02})
+        self.assertAlmostEqual(self.risk("M"), 0.74 / 1000 * 10)
+        self.assertAlmostEqual(self.risk("W"), 1.02 / 1000 * 10)
+        self.assertAlmostEqual(self.risk(minutes=1200), 2 * self.risk())
+        self.assertEqual(self.risk(minutes=0, ratio=3.0, mean_daily=500), 0)
+
+    def test_load_spikes_raise_risk(self):
+        risks = [self.risk(ratio=r) for r in (1.0, 1.25, 1.4, 1.5, 2.0, 2.5)]
+        self.assertAlmostEqual(risks[0], risks[1])
+        self.assertTrue(all(a < b for a, b in zip(risks[1:], risks[2:])), risks)
+        self.assertAlmostEqual(risks[3], risks[0] * (1 + 3 * 0.25))
+        self.assertAlmostEqual(risks[4], risks[0] * (1 + 3 * (0.75 + 0.5)))
+
+    def test_other_factors_and_bounds(self):
+        normal = self.risk()
+        for key, value in (("mean_daily", 200), ("sprint_minutes", 1000), ("gym_minutes", 3000)):
+            self.assertGreater(self.risk(**{key: value}), normal, key)
+        self.assertAlmostEqual(self.risk(niggle=True), 3 * normal)
+        self.assertGreater(self.risk(fragility=1.5), normal)
+        self.assertLess(self.risk(physio=5), normal)
+        extreme = {"minutes": 1e9, "ratio": 1e9, "mean_daily": 1e9, "sprint_minutes": 1e9, "gym_minutes": 1e9}
+        for gender in ("M", "W"):
+            self.assertTrue(0 <= tr.injury_risk(extreme, 1, 1.5, 1, gender, True) <= 0.25)
+
+    def test_injury_sites(self):
+        rng = random.Random(3)
+        for gender in ("M", "W"):
+            draws = [tr.injury_site(rng, gender) for _ in range(20000)]
+            self.assertLessEqual(set(draws), set(tr.INJURY_SITES[gender]) | set(tr.OTHER_SITES))
+            for site, share in tr.INJURY_SITES[gender].items():
+                self.assertAlmostEqual(draws.count(site) / len(draws) * 100, share, delta=1.5, msg=(gender, site))
+            other = sum(draws.count(s) for s in tr.OTHER_SITES) / len(draws) * 100
+            self.assertAlmostEqual(other, 100 - sum(tr.INJURY_SITES[gender].values()), delta=1.5)
+
+    def test_injury_length(self):
+        seen = set()
+        for seed in range(500):
+            plain = tr.injury_length(random.Random(seed), 1)
+            better = tr.injury_length(random.Random(seed), 3)
+            self.assertIn(plain, tr.INJURY_WEEKS)
+            self.assertEqual(tr.injury_length(random.Random(seed), 2), plain)
+            self.assertEqual(better, plain - 1 if plain > 1 else 1)
+            seen.add(plain)
+        self.assertEqual(seen, set(tr.INJURY_WEEKS))
 
 
 class ObservationTests(unittest.TestCase):
@@ -517,7 +1112,6 @@ class ObservationTests(unittest.TestCase):
                 self.assertFalse({"potential", "fragility", "seed"} & {k for k, _ in self.walk(obs)})
                 for a in world.clubs[cid]["athletes"]:
                     for key in ("fragility", "potential"):
-                        # Only long decimals: a value clamped to a round number would match unrelated digits.
                         if len(repr(a[key])) > 10:
                             self.assertNotIn(repr(a[key]), text)
             run.play_turn(world, record, True, {})
@@ -527,6 +1121,17 @@ class ObservationTests(unittest.TestCase):
         prompt = coaches.build_prompt(world.observation("claude"), "")
         self.assertNotIn("fragility", prompt)
         self.assertNotIn("918273645", prompt)
+
+    def test_observation_shape(self):
+        world = run.new_world(4, 1)
+        obs = world.observation("claude")
+        self.assertEqual((obs["week"], obs["weeks_per_season"]), (1, TURNS_PER_SEASON))
+        self.assertEqual(obs["week_starting"], "2026-10-05")
+        self.assertEqual(obs["next_meets"][0], {"week": 27, "name": MEETS[27][0], "weeks_away": 26})
+        world.turn = 27
+        meet = world.observation("claude")["meet_this_week"]
+        self.assertEqual(meet["selects_national_team_in"], list(MEETS[27][2]))
+        self.assertEqual(meet["date"], week_info(1, 27)[1].isoformat())
 
 
 class CustomDecisionReplayTests(unittest.TestCase):
@@ -543,7 +1148,7 @@ class CustomDecisionReplayTests(unittest.TestCase):
                 base["workouts"] = {**base["workouts"], name: workout("water", 10, 5, (rng.randint(1, 6), 5, 1, 3))}
                 # Only some athletes get a new plan, so the others repeat their last one.
                 base["plans"] = {a["id"]: {"week": [name, "rest"] * 3 + ["rest"],
-                                           "load": [rng.uniform(0.3, 1.4) for _ in range(4)]}
+                                           "load": rng.choice([rng.uniform(0.3, 1.4), [rng.uniform(0, 2)]])}
                                  for a in world.clubs[cid]["athletes"] if rng.random() < 0.3}
                 ai[cid] = base
             record["log"].append(json.loads(json.dumps({"decisions": ai})))
@@ -555,7 +1160,6 @@ class CustomDecisionReplayTests(unittest.TestCase):
 
 
 class GarbageGameTests(unittest.TestCase):
-    # A small name pool keeps this independent of the library-overflow case, which has its own tests.
     NAMES = ["a", "b", "c", " a ", "steady", "gym", "drills", "rest", "x+y", "", "q" * 80]
     JUNK = [None, True, 0, -3, 10 ** 9, 1.5, -1e308, 1e308, float("nan"), float("inf"), float("-inf"),
             "", "x", "rest", "a+b", [], [None], [[]], [{}], {}, {"a": {}}, {"": []}]
@@ -569,10 +1173,11 @@ class GarbageGameTests(unittest.TestCase):
         while not world.finished:
             world.step({cid: junk[i % len(junk)] for cid in world.clubs})
             i += 1
+        self.assertEqual(i, TURNS_PER_SEASON)
 
-    def test_random_garbage_over_several_seasons(self):
+    def test_random_garbage_over_two_seasons(self):
         rng = random.Random(99)
-        world = run.new_world(4, 4)
+        world = run.new_world(4, 2)
         accepted_plans = 0
 
         def junk():
@@ -589,9 +1194,11 @@ class GarbageGameTests(unittest.TestCase):
                                          for _ in range(rng.randint(0, 10))])})
 
         def a_plan():
+            load = rng.choice([maybe(rng.uniform(-1, 3)), maybe([maybe(rng.uniform(-1, 3))
+                                                                 for _ in range(rng.randint(0, 6))])])
             return maybe({"week": maybe([maybe("+".join(rng.choices(self.NAMES, k=rng.randint(1, 3))))
                                          for _ in range(rng.choice([7] * 9 + [6, 8]))]),
-                          "load": maybe([maybe(rng.uniform(-1, 3)) for _ in range(rng.randint(0, 6))])})
+                          "load": load})
 
         def decision(club):
             ids = [a["id"] for a in club["athletes"]] + ["A0", "nobody"]
@@ -613,13 +1220,17 @@ class GarbageGameTests(unittest.TestCase):
             for club in world.clubs.values():
                 accepted_plans += len(club["plans"])
                 self.assertLessEqual(len(club["library"]), tr.MAX_WORKOUTS)
+                self.assertLessEqual(len(club["news"]), MAX_NEWS)
+                for plan in club["plans"].values():
+                    self.assertTrue(tr.LOAD_RANGE[0] <= plan["load"] <= tr.LOAD_RANGE[1])
                 for a in club["athletes"]:
                     for key in SKILLS + ("fatigue", "morale", "ctl", "atl"):
                         self.assertTrue(math.isfinite(a[key]), key)
                     for key in SKILLS + ("fatigue", "morale"):
                         self.assertTrue(0 <= a[key] <= 100, (key, a[key]))
                     self.assertTrue(a["ctl"] >= 0 and a["atl"] >= 0)
-        self.assertEqual(turns, 4 * TURNS_PER_SEASON)
+                    self.assertGreaterEqual(a["injured"], 0)
+        self.assertEqual(turns, 2 * TURNS_PER_SEASON)
         self.assertGreater(accepted_plans, 0)
 
 
@@ -627,7 +1238,7 @@ class ReportTests(unittest.TestCase):
     def test_report_data_stays_readable_by_a_browser_after_nan_reply(self):
         # Python's JSON parser accepts NaN from a coach, but the report page uses the browser's JSON.parse.
         world = run.new_world(2, 1)
-        decision = json.loads('{"plans": {"A1": {"load": [NaN, Infinity, 1, 1]}}}')
+        decision = json.loads('{"plans": {"A1": {"load": NaN}, "A2": {"load": [Infinity]}}}')
         record = {"seed": 2, "demo": True,
                   "log": [{"season": 1, "turn": 1, "decisions": {"claude": decision}, "errors": {}, "news": {}}]}
         with tempfile.TemporaryDirectory() as box:

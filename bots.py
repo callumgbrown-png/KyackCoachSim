@@ -1,11 +1,13 @@
 """Rule-based rival clubs. No AI: fixed if/then logic driven by a personality.
 
-Bots only read the same observation the AI coaches get.
+Bots only read the same observation the AI coaches get. Their weekly volume is set near the
+published range for national-level sprint kayakers (about 10-13 hours a week, mostly low
+intensity; Matzka et al. 2022), scaled down for juniors.
 """
 from engine import BOATS_PER_CLUB, EVENTS, MAX_EVENTS_PER_ATHLETE, SKILLS
 
 PERSONALITIES = {
-    # volume: how much they train. ease_above: cut load over this fatigue.
+    # volume: training load factor. ease_above: cut load over this fatigue.
     # reserve: cash kept back. facilities: upgrade priority.
     "grinder": dict(name="Ironwater Canoe Club", volume=1.15, ease_above=60, reserve=6000,
                     facilities=["gym", "physio", "coaching"]),
@@ -13,7 +15,7 @@ PERSONALITIES = {
                   facilities=["boats", "gym", "coaching", "physio"]),
     "academy": dict(name="Heron Youth Kayak Club", volume=0.95, ease_above=42, reserve=7000,
                     facilities=["scouting", "coaching", "gym", "physio"]),
-    "cautious": dict(name="Millpond Boating Society", volume=0.78, ease_above=35, reserve=15000,
+    "cautious": dict(name="Millpond Boating Society", volume=0.8, ease_above=35, reserve=15000,
                      facilities=["physio", "boats", "coaching"]),
     "engineer": dict(name="Carbon Blade KC", volume=1.0, ease_above=40, reserve=5000,
                      facilities=["boats", "coaching", "physio", "gym"]),
@@ -30,6 +32,7 @@ def _w(mode, warm, cool, *sets):
 LIBRARY = {
     "recovery": _w("water", 5, 5, (1, 25, 0, 1)),
     "aerobic": _w("water", 10, 5, (1, 50, 0, 2)),
+    "long": _w("water", 10, 0, (1, 90, 0, 2)),
     "tempo": _w("water", 15, 10, (3, 12, 3, 3)),
     "threshold": _w("water", 15, 10, (4, 6, 2, 4)),
     "vo2": _w("water", 15, 10, (6, 3, 2, 5)),
@@ -39,32 +42,36 @@ LIBRARY = {
 }
 
 PHASE_WEEKS = {
-    "winter": ["gym", "aerobic+drills", "tempo", "gym", "rest", "aerobic+gym", "aerobic"],
-    "spring": ["gym", "threshold", "aerobic+drills", "vo2", "rest", "gym+sprint", "aerobic"],
-    "summer": ["gym", "vo2", "aerobic+drills", "sprint", "rest", "threshold+sprint", "aerobic"],
+    "winter": ["aerobic+gym", "tempo", "long", "drills+gym", "rest", "long", "aerobic"],
+    "spring": ["aerobic+gym", "threshold", "long", "drills+gym", "rest", "vo2+aerobic", "long"],
+    "summer": ["aerobic+gym", "vo2", "aerobic+drills", "sprint+gym", "rest", "threshold", "long"],
     "off-season": ["rest", "drills", "gym", "recovery", "rest", "aerobic", "rest"],
 }
+CYCLE = [0.95, 1.05, 1.15, 0.75]    # three building weeks and one easier week
 
 
 def decide(obs, personality):
     p = PERSONALITIES[personality]
     club = obs["your_club"]
     squad = club["athletes"]
-    meet = obs["meet_this_turn"]
-    big = bool(meet) and meet["type"] in ("trials", "championships")
+    meet = obs["meet_this_week"]
+    coming = obs["next_meets"][0] if obs["next_meets"] else None
+    soon = coming["weeks_away"] if coming else 99
+    big = bool(coming) and coming["name"].startswith("National")
 
     plans = {}
     for a in squad:
         # Juniors get less than seniors.
-        scale = p["volume"] * min(1.0, a["load_tolerance_per_day"] / 100)
+        scale = p["volume"] * min(1.0, a["load_tolerance_per_day"] / 130)
         if a["fatigue"] > p["ease_above"]:
-            scale *= 0.7
+            scale *= 0.75
         if meet:
-            shape = [1.0, 1.05, 0.8, 0.5] if big else [1.0, 1.05, 0.9, 0.7]
+            shape = 0.55 if big else 0.75
+        elif soon == 1:
+            shape = 0.8 if big else 0.9
         else:
-            shape = [0.95, 1.05, 1.15, 0.75]
-        plans[a["id"]] = {"week": PHASE_WEEKS[obs["training_phase"]],
-                          "load": [round(f * scale, 2) for f in shape]}
+            shape = CYCLE[obs["week"] % 4]
+        plans[a["id"]] = {"week": PHASE_WEEKS[obs["training_phase"]], "load": round(max(0.3, shape * scale), 2)}
 
     # Meet entries: fill every first boat, then every second boat, with the best available paddlers.
     used, entries = {}, {}
@@ -77,7 +84,7 @@ def decide(obs, personality):
                     fit = sum(a[s] * w for s, w in zip(SKILLS, weights))
                     return fit * (1 - a["fatigue"] / 450) - 4 * used.get(a["id"], 0)
 
-                pool = sorted((a for a in squad if a["gender"] == event[0] and not a["unavailable_turns"]
+                pool = sorted((a for a in squad if a["gender"] == event[0] and not a["unavailable_weeks"]
                                and a["id"] not in taken and used.get(a["id"], 0) < MAX_EVENTS_PER_ATHLETE),
                               key=score, reverse=True)
                 if len(pool) >= size:
@@ -86,9 +93,9 @@ def decide(obs, personality):
                         used[a["id"]] = used.get(a["id"], 0) + 1
 
     upgrades = []
-    net = club["sponsor_and_membership_income_per_turn"] - club["running_costs_per_turn"]
+    net = club["sponsor_and_membership_income_per_week"] - club["running_costs_per_week"]
     options = [(club["facilities"][f], i, f) for i, f in enumerate(p["facilities"]) if f in club["upgrade_costs"]]
-    if options and net > 0:
+    if options and net > 70:      # an upgrade adds 70 a week of upkeep
         _, _, f = min(options)
         if club["money"] - club["upgrade_costs"][f] > p["reserve"]:
             upgrades = [f]
