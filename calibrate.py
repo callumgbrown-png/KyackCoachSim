@@ -107,7 +107,7 @@ def play_seed(args):
     mult = {}                 # (season, turn) -> {athlete id: performance multiplier after training}
     orig_meet = world._meet
 
-    def meet(entries):        # read race-day form after the week's training, before the first race
+    def meet(entries, tactics=None):        # read race-day form after the week's training, before the first race
         key = (world.season, world.turn)
         for cid, events in entries.items():
             ids = {i for boats in events.values() for b in boats for i in b}
@@ -121,7 +121,7 @@ def play_seed(args):
                 m = ad.performance_multiplier(a["ctl"], a["atl"])
                 t_meet, t_pre, t_fresh = _day_time(a, m), _day_time(a, st.fmean(pre)), _day_time(a, 1.0)
                 out["taper"].append((cid, 100 * (t_pre / t_meet - 1), 100 * (t_meet / t_fresh - 1)))
-        return orig_meet(entries)
+        return orig_meet(entries, tactics)
     world._meet = meet
 
     snap = {}
@@ -154,7 +154,7 @@ def play_seed(args):
         factor = ph.CONDITION_FACTORS[r["conditions"]]
         for event, lanes in r["events"].items():
             sex, boat, dist = event.split("_")
-            if boat != "K1":
+            if boat != "K1" or not dist.isdigit():        # sprint races only
                 continue
             for x in lanes:
                 if x["time"] is not None:

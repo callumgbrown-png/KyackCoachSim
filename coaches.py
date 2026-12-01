@@ -23,7 +23,7 @@ from engine import (BOATS, BOATS_PER_CLUB, CONDITIONS, ENTRY_FEE, FACILITIES, FO
                     TURNS_PER_SEASON, week_info)
 
 TIMEOUT = 600
-PROMPT_BUDGET = 30_000   # largest prompt allowed (checked by test_sim over full demo seasons)
+PROMPT_BUDGET = 35_000   # largest prompt allowed (checked by test_sim over full demo seasons)
 NOTEBOOK_LIMIT = 1000
 
 MEET_TEXT = "; ".join(
@@ -36,8 +36,8 @@ REP_TEXT = ", ".join(f"Z{z} {m}" for z, m in tr.MAX_REP_MIN.items())
 DOSE_TEXT = ", ".join(f"{k} {v}" for k, v in tr.DOSE.items())
 
 RULES = f"""You are the head coach AND manager of a sprint kayak club in a turn-based league simulation.
-GOAL: finish with the most total championship points of any club after the final season
-(tie-breaks: season titles, then reputation). One rival club is run by another AI coach;
+GOAL: win season titles, and finish with the most total championship points of any club. Each season's title
+goes to the winner of the GRAND FINAL (see below), not to the top of the table. One rival club is run by another AI coach;
 the rest are run by fixed computer rules. You are not told which.
 
 CALENDAR: one turn is one WEEK; {TURNS_PER_SEASON} weeks a season from early October. The phase label (winter Oct-Feb,
@@ -112,6 +112,26 @@ results). The CLUB CUP ("club_cup") knocks clubs out over the races in weeks 7, 
 points that day goes through, then more finalists; the winner gets 20 league points, 3000 and reputation.
 Surprises, breakthroughs and slumps (see "headlines") hit every club alike.
 
+TRASH TALK: set "reply_to" to a rival club's full name to aim this week's "press" at it; viewers see the exchange
+and that coach is shown it. When "aimed_at_you" has statements, answer back: be sharp, funny and specific about
+results, crews and choices. Keep it sporting: no insults about people themselves, nothing you would not say on TV.
+
+RACE TACTICS: "tactics" matches "entries": one per boat, "steady" (default), "fast_start" or "late_charge".
+fast_start helps a little at 200 m, hurts a little at 1000 m, makes the result swing more and tires the crew more.
+late_charge hurts a little at 200 m and helps a little at 1000 m. In a race where half or more of the rivals go out
+fast, late_charge gains and fast_start loses. Results show each
+boat's tactic: study what rivals like to do and counter it.
+
+OTHER DISCIPLINES: marathon and wild water meets hold only their own races ("meet_this_week"."events"); enter and
+set tactics with those keys. Marathon (M_/W_ K1_MAR and K2_MAR): 12 km with 3 portages, one mass start, decided
+mostly by aerobic power. Wild water (M_/W_ K1_WWS sprint 500 m, K1_WWC classic 4 km): one run each down a river;
+weak technique costs time, makes results swing and risks a swim (no result). A late_charge suits the marathon, a
+fast_start the wild water sprint. Points are the same as other regattas.
+
+GRAND FINAL ("grand_final"): after the Championships the top 4 clubs on season points race it. Each starts with a
+head start (15, 10, 5, 0 by table place) added to its points from that meet; the highest total is season champion.
+Only qualifiers' boats race, so peak for it if you will be there.
+
 DUELS: "challenge": "<rival club full name>" calls that club out for the next race: whoever scores more there
 takes 600 from the other, plus reputation (one open call-out each; you need 600). "prediction": "<club full name>"
 (yours or a rival's) names who will score most at the next race; being right adds reputation. Both are optional
@@ -129,10 +149,12 @@ REPLY with ONE JSON object and nothing else. Every key is optional; send only wh
                         "sets": [{{"reps": 5, "work_min": 4, "rest_min": 2, "zone": 4}}]}}}},
  "plans": {{"<athlete_id>": {{"week": ["name","name+name","rest","name","rest","name","name"], "load": 1.0}}}},
  "entries": {{"M_K1_200": [["id"], ["id"]], "W_K2_500": [["id","id"], ["id","id"]]}},
+ "tactics": {{"M_K1_200": ["fast_start", "steady"]}},
  "upgrades": ["facility_name"],
  "tests": {{"<athlete_id>": "tt1000"}},
  "dilemma": "<option>",
  "press": "public statement",
+ "reply_to": "<rival club name, or leave out>",
  "challenge": "<rival club name, or leave out>",
  "prediction": "<club name, or leave out>",
  "reasoning": "2-3 sentences explaining this week's strategy",
@@ -192,7 +214,8 @@ def compact(obs):
             obs["last_meet"] = {k: last[k] for k in ("name", "season", "week", "conditions")}
             obs["last_meet"]["note"] = "full results were shown in the weeks after the meet"
         else:
-            last["finals_top_3"] = {e: [f"{codes.get(x[1], x[1])} {x[2]}" for x in lanes[:3]]
+            short = {"fast_start": " fast", "late_charge": " late"}
+            last["finals_top_3"] = {e: [f"{codes.get(x[1], x[1])} {x[2]}{short.get(x[3], '')}" for x in lanes[:3]]
                                     for e, lanes in last.pop("finals").items()}
             ids = {a[0]: a[1] for a in zip([r[1] for r in club["athletes"]["rows"]],
                                            [r[0] for r in club["athletes"]["rows"]])}
@@ -237,7 +260,7 @@ def build_prompt(obs, notebook):
             "\"press\", plus every part you want to set or change.\n")
 
 
-DECISION_KEYS = {"challenge", "prediction", "workouts", "plans", "entries", "upgrades", "tests", "dilemma", "press", "reasoning", "notebook"}
+DECISION_KEYS = {"reply_to", "tactics", "challenge", "prediction", "workouts", "plans", "entries", "upgrades", "tests", "dilemma", "press", "reasoning", "notebook"}
 MAX_REPLY = 200_000
 
 

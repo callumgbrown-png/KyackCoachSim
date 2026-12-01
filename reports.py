@@ -14,7 +14,8 @@ def ordinal(n):
 
 def _event_name(event):
     gender, boat, distance = event.split("_")
-    return f"{'Men' if gender == 'M' else 'Women'}'s {boat} {distance} m"
+    race = {"MAR": "marathon", "WWS": "wild water sprint", "WWC": "wild water classic"}.get(distance, f"{distance} m")
+    return f"{'Men' if gender == 'M' else 'Women'}'s {boat} {race}"
 
 
 def _league(world):

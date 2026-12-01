@@ -185,7 +185,8 @@ def ordinal(n):
 def event_words(event):
     gender, boat, distance = event.split("_")
     crew = {"K1": "K one", "K2": "K two", "K4": "K four"}[boat]
-    return f"{'men' if gender == 'M' else 'women'}'s {crew} {distance} metres"
+    race = {"MAR": "marathon", "WWS": "wild water sprint", "WWC": "wild water classic"}.get(distance, f"{distance} metres")
+    return f"{'men' if gender == 'M' else 'women'}'s {crew} {race}"
 
 
 def time_words(seconds):
@@ -205,7 +206,7 @@ def weeks_words(n):
 def speakable(text):
     """Make game text safe for a speech voice: no athlete ids, symbols or 'x1.1' multipliers."""
     text = re.sub(r"\s*\(A\d+\)", "", str(text))
-    text = re.sub(r"\b[MW]_K[124]_\d+\b", lambda m: event_words(m.group(0)), text)
+    text = re.sub(r"\b[MW]_K[124]_(?:\d+|MAR|WWS|WWC)\b", lambda m: event_words(m.group(0)), text)
     text = re.sub(r"\bK([124])\b", lambda m: "K " + {"1": "one", "2": "two", "4": "four"}[m.group(1)], text)
     text = re.sub(r"\+(\d)", r"plus \1", text)
     text = re.sub(r"(?<![\w.])-(\d)", r"minus \1", text)
@@ -367,7 +368,11 @@ def week_lines(world, entry, ai_clubs):
                                weeks=weeks_words(int(hurt.group(3))))))
                 break
         press = " ".join(str(decision.get("press") or "").split())
-        if press:
+        aimed = next((x for x in world.exchanges
+                      if (x["season"], x["turn"], x["from"]) == (season, turn, club_name)), None)
+        if press and aimed:                       # a jab at a rival is worth saying early
+            extras.append((2, k, cid, f"{who} to {speakable(aimed['to'])}: {_ended(speakable(_first_sentence(press)))}"))
+        elif press:
             extras.append((4, k, cid, _pick(_week_rng(world, season, turn, "press", cid), PRESS,
                                             who=who, press=_ended(speakable(_first_sentence(press))))))
         card = (entry.get("dilemmas") or {}).get(cid)

@@ -13,6 +13,8 @@ FORM_CHANCE = 0.16                            # a breakthrough or slump, in week
 BREAKTHROUGH_CP, SLUMP_CP = 1.015, 0.99
 CLOSE_FINISH = 0.4                            # seconds: a K1 finish this close can start a rivalry
 COMEBACK_WEEKS = 10
+EXCHANGES_KEPT = 12                           # recent statements aimed at a rival
+PLAYOFF_BONUS = (15, 10, 5, 0)               # Grand Final head start for the 1st to 4th qualifier
 STAKE = 600                                   # money that changes hands on a call-out
 CALLOUT_REPUTATION, PICK_REPUTATION = 2.0, 1.5
 
@@ -91,6 +93,24 @@ def _club_id(world, name, own):
     return next((cid for cid, c in world.clubs.items() if cid != own and c["name"].lower() == wanted), None)
 
 
+def banter(world, clean):
+    """Press statements a coach aims at one rival ("reply_to"), so the rival can answer next week."""
+    for cid, club in world.clubs.items():
+        target = _club_id(world, clean[cid]["reply_to"], cid)
+        if target and clean[cid]["press"]:
+            world.exchanges.append({"season": world.season, "turn": world.turn, "week": world.week_index(),
+                                    "from": club["name"], "to": world.clubs[target]["name"],
+                                    "text": clean[cid]["press"]})
+    del world.exchanges[:-EXCHANGES_KEPT]
+
+
+def aimed_at(world, cid):
+    """What rivals said to this club last week, as [who, words]."""
+    name = world.clubs[cid]["name"]
+    return [[x["from"], x["text"]] for x in world.exchanges
+            if x["to"] == name and x["week"] == world.week_index() - 1]
+
+
 def declare(world, clean):
     """Call-outs and predictions for the next meet. A call-out stands until that meet; the latest
     prediction counts."""
@@ -105,10 +125,13 @@ def declare(world, clean):
             world.picks[cid] = pick
 
 
-def _settle(world, earned):
+def _settle(world, earned, only=None):
     """After a meet: pay out call-outs and mark predictions."""
     name = lambda cid: world.clubs[cid]["name"]
     for cid, target in sorted(world.challenges.items()):
+        if only is not None and not {cid, target} <= set(only):
+            _headline(world, f"CALL-OUT VOID: {name(cid)} and {name(target)} do not both race; no money moves.")
+            continue
         mine, theirs = earned.get(cid, 0), earned.get(target, 0)
         if mine == theirs:
             _headline(world, f"CALL-OUT DRAWN: {name(cid)} and {name(target)} both score {mine}; no money moves.")
@@ -146,15 +169,61 @@ def duel_view(world):
 
 def before_meet(world, meet_type):
     """Personalities show when the pressure is on."""
-    if meet_type not in ("selection", "championships"):
+    if meet_type not in ("selection", "championships", "grand_final"):
         return
-    for club in world.clubs.values():
+    clubs = world.clubs.values()
+    if meet_type == "grand_final":                 # only the qualifiers feel it
+        seed_playoff(world)
+        clubs = [world.clubs[c] for c in world.playoff["seeds"]]
+    for club in clubs:
         for a in club["athletes"]:
             kind = personality(world, club, a)
             if kind == "big-race performer":
                 _bump(a, "morale", 5)
             elif kind == "nervous starter":
                 _bump(a, "morale", -5)
+
+
+def playoff_order(world):
+    """Clubs in the order they would qualify for the Grand Final today."""
+    return sorted(world.clubs, key=lambda c: (-world.clubs[c]["season_points"], -world.clubs[c]["reputation"],
+                                              world.rng("seed-tie", world.season, c).random()))
+
+
+def seed_playoff(world):
+    """Fix this season's qualifiers (once)."""
+    if world.playoff is None or world.playoff["season"] != world.season:
+        world.playoff = {"season": world.season, "seeds": playoff_order(world)[:len(PLAYOFF_BONUS)],
+                         "scores": {}, "winner": None}
+
+
+def _grand_final(world, earned):
+    """Head start plus Grand Final points decides the season champion."""
+    final = world.playoff
+    seeds = final["seeds"]
+    final["scores"] = {cid: PLAYOFF_BONUS[i] + earned.get(cid, 0) for i, cid in enumerate(seeds)}
+    final["winner"] = max(seeds, key=lambda c: (final["scores"][c], -seeds.index(c)))   # a tie goes to the higher seed
+    line = ", ".join(f"{world.clubs[c]['name']} {final['scores'][c]}"
+                     for c in sorted(seeds, key=lambda c: -final["scores"][c]))
+    _headline(world, f"{world.clubs[final['winner']]['name']} WIN THE GRAND FINAL and the season title! {line}.")
+
+
+def playoff_view(world):
+    """The race to the Grand Final as plain data, with club names."""
+    from engine import MEETS
+    week = next(w for w, m in MEETS.items() if m[1] == "grand_final")
+    final = world.playoff if world.playoff and world.playoff["season"] == world.season else None
+    order = final["seeds"] if final else playoff_order(world)[:len(PLAYOFF_BONUS)]
+    name = lambda cid: world.clubs[cid]["name"]
+    cut = playoff_order(world)[len(PLAYOFF_BONUS) - 1:len(PLAYOFF_BONUS) + 1]
+    return {"week": week, "places": len(PLAYOFF_BONUS), "confirmed": bool(final),
+            "qualifiers": [{"club": name(c), "season_points": world.clubs[c]["season_points"],
+                            "head_start": PLAYOFF_BONUS[i]} for i, c in enumerate(order)],
+            "first_club_out": None if final or len(cut) < 2 else
+                              {"club": name(cut[1]), "points_behind":
+                               world.clubs[cut[0]]["season_points"] - world.clubs[cut[1]]["season_points"]},
+            "scores": {name(c): s for c, s in (final["scores"].items() if final else [])},
+            "winner": name(final["winner"]) if final and final["winner"] else None}
 
 
 def new_cup(world):
@@ -200,7 +269,14 @@ def _cup_round(world, report, earned):
 def after_meet(world, report, earned):
     """Cup ties, comebacks, rivalries and what medals mean to each personality."""
     _cup_round(world, report, earned)
-    _settle(world, earned)
+    grand = report["type"] == "grand_final"
+    _settle(world, earned, world.playoff["seeds"] if grand else None)
+    if grand:
+        _grand_final(world, earned)
+    elif report["type"] == "championships":
+        seed_playoff(world)
+        _headline(world, "GRAND FINAL line-up: " + ", ".join(
+            f"{world.clubs[c]['name']} (+{PLAYOFF_BONUS[i]})" for i, c in enumerate(world.playoff["seeds"])) + ".")
     now = world.week_index()
     people = {a["name"]: (club, a) for club in world.clubs.values() for a in club["athletes"]}
     for event, lanes in report["events"].items():

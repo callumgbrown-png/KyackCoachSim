@@ -62,6 +62,15 @@ def status(state, message, until=None):
                                       "until": until.isoformat() if until else None})
 
 
+def replay_rows(event, lanes):
+    """The finals rows the replay draws: nine at most, plus one wild water swimmer if the top nine has none."""
+    final = [x for x in lanes if x["reached"] == "final"]
+    top = final[:9]
+    if "_WW" in event and not any(x["status"] == "swam" for x in top):
+        top += [x for x in final[9:] if x["status"] == "swam"][:1]
+    return top
+
+
 def stream_state(world, record, path):
     """Everything the stream page shows, as plain data."""
     ai = run.AI_CLUBS
@@ -98,7 +107,8 @@ def stream_state(world, record, path):
         r = world.results[-1]
         meet = {"name": r["name"], "season": r["season"], "week": r["turn"], "conditions": r["conditions"],
                 "finals": {e: [{"place": x["place"], "club": x["club"], "crew": x["crew"], "time": x["time"],
-                                "status": x["status"]} for x in lanes if x["reached"] == "final"]
+                                "status": x["status"], "tactic": x.get("tactic", "steady")}
+                               for x in replay_rows(e, lanes)]
                            for e, lanes in r["events"].items() if lanes}}
     rivals = [{"club": world.clubs[cid]["name"], "text": text}
               for cid, mem in sorted(world.bot_memory.items()) for s, w, text in mem.get("story", [])
@@ -110,7 +120,7 @@ def stream_state(world, record, path):
             "next_meet": {"name": MEETS[upcoming[0]][0], "weeks_away": upcoming[0] - turn} if upcoming else None,
             "standings": standings, "chart": chart, "coaches": coaches, "last_meet": meet, "rivals": rivals,
             "champions": world.champions[-5:], "demo": record["demo"],
-            "headlines": list(world.headlines), "cup": drama.cup_view(world), "duels": drama.duel_view(world),
+            "headlines": list(world.headlines), "cup": drama.cup_view(world), "playoffs": drama.playoff_view(world), "exchanges": world.exchanges[-6:], "duels": drama.duel_view(world),
             "updated": datetime.now().isoformat(timespec="seconds")}
 
 

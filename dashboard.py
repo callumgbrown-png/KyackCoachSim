@@ -20,6 +20,8 @@ FILES = {"/": (HERE / "dashboard.html", "text/html; charset=utf-8"),
          "/voice.json": (HERE / "runs" / "live" / "voice.json", "application/json")}
 # the stream page's scenery: only these kinds of file, only inside assets/
 ASSET = re.compile(r"^/assets/((?:[A-Za-z0-9_-]+/){1,3}[A-Za-z0-9_-]+\.(jpg|png|gltf|bin))$")
+# the extra race venues: only these named kinds of script, only inside river/
+RIVER = re.compile(r"^/river/([a-z]+\.js)$")
 ASSET_TYPES = {"jpg": "image/jpeg", "png": "image/png", "gltf": "model/gltf+json", "bin": "application/octet-stream"}
 AUDIO = re.compile(r"^/audio/([wr][A-Za-z0-9_]{1,80}\.(wav|mp3))$")     # commentary clips written by live.py
 
@@ -32,6 +34,9 @@ class Handler(BaseHTTPRequestHandler):
         if clip:
             path = HERE / "runs" / "live" / "audio" / clip.group(1)
             ctype = "audio/mpeg" if clip.group(2) == "mp3" else "audio/wav"
+        venue = RIVER.match(url)
+        if venue:
+            path, ctype = HERE / "river" / venue.group(1), "text/javascript; charset=utf-8"
         asset = ASSET.match(url)
         if asset:
             root = (HERE / "assets").resolve()

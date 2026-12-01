@@ -26,25 +26,30 @@ SEASON_START = date(2026, 10, 5)          # first Monday of October; later seaso
 MEETS = {
     4: ("First Strokes Regatta", "regatta", ()),
     7: ("Autumn Opener", "regatta", ()),
+    9: ("Winter Marathon", "marathon", ()),
     11: ("Frostbite Dash", "regatta", ()),
     14: ("Midwinter Sprints", "regatta", ()),
+    16: ("Winter Wild Water Race", "wildwater", ()),
     18: ("Lantern Cup Sprints", "regatta", ()),
     21: ("New Year Challenge", "regatta", ()),
     24: ("Spring Thaw Regatta", "regatta", ()),
     27: ("National Regatta and K1 selection", "selection", ("K1_200", "K1_500", "K1_1000")),
     31: ("Regional Regatta", "regatta", ()),
+    29: ("Spring River Marathon", "marathon", ()),
     34: ("National Regatta and crew selection", "selection", ("K2_500", "K4_500")),
     37: ("Midsummer Madness", "regatta", ()),
     39: ("Inter-Club Regatta", "regatta", ()),
+    40: ("Summer Wild Water Classic", "wildwater", ()),
     42: ("High Summer Sprints", "regatta", ()),
     44: ("Regional Regatta", "regatta", ()),
     48: ("National Championships", "championships", ()),
+    50: ("Grand Final", "grand_final", ()),
 }
 CALENDAR_SOURCES = (
     "Selection pattern (K1 boats in April, crew boats at the end of May) follows the Paddle UK "
     "2025 junior selection policy. April, late-May and early-July Nottingham regatta dates were "
     "seen in a web search of the Paddle UK timetable but not confirmed. The winter races, the other regattas, the "
-    "championship date, points and prizes are game assumptions."
+    "championship date, the Grand Final, the marathon and wild water races, points and prizes are game assumptions."
 )
 MEET_TURNS = sorted(MEETS)
 RACE_WEEKDAY = 5                            # meets are on Saturday
@@ -72,7 +77,8 @@ CALENDAR = {w: (f"week {w} ({week_info(1, w)[0]:%d %b})", week_info(1, w)[2],
 # training actually done (adaptation.py), and races are timed by the race model (physiology.race_time).
 # Training phases below are calendar labels only: they no longer change how the body adapts.
 # Race load per round, including warm-up and cool-down (game assumption).
-RACE_TRIMP = {"K1_1000": 45.0, "K4_500": 35.0, "K1_500": 35.0, "K2_500": 35.0, "K1_200": 28.0}
+RACE_TRIMP = {"K1_1000": 45.0, "K4_500": 35.0, "K1_500": 35.0, "K2_500": 35.0, "K1_200": 28.0,
+              "K1_MAR": 110.0, "K2_MAR": 100.0, "K1_WWS": 30.0, "K1_WWC": 60.0}
 START_LOAD = 100.0                                # starting daily-load fitness and fatigue
 # Everyone starts with this simple week until their coach writes a better one.
 DEFAULT_LIBRARY = {
@@ -96,6 +102,26 @@ BOATS = {
 }
 # Listed in race-day order: paddlers get more tired as the day goes on.
 EVENTS = {f"{g}_{b}": spec for b, spec in BOATS.items() for g in GENDERS}
+# Marathon and wild water races (game assumptions, not calibrated to real results). They are raced only at their
+# own meets, all boats on one course in a single final. The race model times the distance from the same physiology,
+# then adds portages (marathon) or river skill: slower lines, bigger swings and swims for weaker technique.
+DISCIPLINES = {"MAR": {"kind": "marathon", "distance": 12000}, "WWS": {"kind": "wildwater", "distance": 500},
+               "WWC": {"kind": "wildwater", "distance": 4000}}
+EXTRA_BOATS = {"K1_MAR": (1, None), "K2_MAR": (2, None), "K1_WWS": (1, None), "K1_WWC": (1, None)}
+ALL_EVENTS = {**EVENTS, **{f"{g}_{b}": spec for b, spec in EXTRA_BOATS.items() for g in GENDERS}}
+PORTAGES, PORTAGE_S, PORTAGE_SD = 3, 24.0, 3.5
+RIVER_SKILL = 0.16                 # extra time for the least skilled paddler on wild water
+SWIM_BASE, SWIM_SKILL = 0.01, 0.12  # chance of a swim: base, plus up to this much for weak technique
+
+
+def meet_events(meet_type):
+    """The races held at this kind of meet, in race-day order."""
+    if meet_type in ("marathon", "wildwater"):
+        return {e: spec for e, spec in ALL_EVENTS.items()
+                if DISCIPLINES.get(e.rsplit("_", 1)[1], {}).get("kind") == meet_type}
+    return EVENTS
+
+
 # Weather: the time effect comes from physiology.CONDITION_DRAG (fitted to these old time factors,
 # physiology.CONDITION_FACTORS). Here only the capsize multiplier (game assumption).
 CONDITIONS = {"flat calm": 0.3, "tailwind": 0.6, "headwind": 1.0, "crosswind and chop": 3.0}
@@ -104,6 +130,16 @@ CONDITIONS = {"flat calm": 0.3, "tailwind": 0.6, "headwind": 1.0, "crosswind and
 # variability of Bonetti & Hopkins 2010 (published, abstract).
 DAY_FORM_SD = 0.02
 BOAT_TIME_SD = 0.006
+# Race tactics (game assumptions). Each changes a boat's time by a small fraction, by distance, and depends on
+# how many rivals in the same race go out fast, so no tactic is best every time. "steady" changes nothing.
+TACTICS = ("steady", "fast_start", "late_charge")
+TACTIC_TIME = {"fast_start": {"200": -0.003, "500": 0.0, "1000": 0.002, "MAR": 0.004, "WWS": -0.003, "WWC": 0.002},
+               "late_charge": {"200": 0.002, "500": 0.0, "1000": -0.002, "MAR": -0.003, "WWS": 0.002, "WWC": -0.001}}
+CROWDED, CLEAR = 0.5, 0.2       # share of rival boats going out fast
+CROWDED_TIME = {"fast_start": 0.002, "late_charge": -0.003}  # a fast pack tires itself; late chargers pick it off
+CLEAR_TIME = {}               # no bonus for a lone fast start: it made fast starts too strong at 500 m
+TACTIC_NOISE = {"fast_start": 1.7}                           # going out hard is a gamble
+TACTIC_EFFORT = {"fast_start": 1.25}                         # and tires the crew more
 MORALE_POWER = 0.02          # game assumption: power x (1 +/- 2%) from morale 40 to 100 (70 is neutral)
 BOATS_FACILITY = 0.00125     # game assumption: each boats level above 1 cuts race time 0.125% (max 0.5%)
 TRAINING_FACILITY = 0.05     # game assumption: each gym/coaching level above 1 adds 5% to the matching dose
@@ -203,6 +239,8 @@ class World:
         self.challenges = {}       # club id -> club id it has called out for the next meet
         self.picks = {}            # club id -> club id it predicts will score most at the next meet
         self.pick_record = {}      # club id -> [right, made]
+        self.playoff = None        # this season's Grand Final: qualifiers, bonus, scores, winner
+        self.exchanges = []        # recent press statements aimed at a rival, oldest first
         self.bot_memory = {}       # rule-based clubs' learning memory (bots.decide), never observed
         self.finished = False
 
@@ -350,10 +388,11 @@ class World:
             r = self.results[-1]
             # Everyone's finals as [place, club, time]; crews and every round only for this club's boats.
             last = {"name": r["name"], "season": r["season"], "week": r["turn"], "conditions": r["conditions"],
-                    "finals": {e: [[x["place"], x["club"], x["time"] if x["time"] is not None else x["status"]]
+                    "finals": {e: [[x["place"], x["club"], x["time"] if x["time"] is not None else x["status"],
+                                    x.get("tactic", "steady")]
                                    for x in lanes if x["reached"] == "final"] for e, lanes in r["events"].items()},
                     "your_boats": [[e, x["place"], x["reached"], x["crew"],
-                                    x["time"] if x["time"] is not None else x["status"]]
+                                    x["time"] if x["time"] is not None else x["status"], x.get("tactic", "steady")]
                                    for e, lanes in r["events"].items() for x in lanes if x["club_id"] == cid]}
         team = None
         if self.national_teams:
@@ -367,6 +406,7 @@ class World:
             "season": self.season, "of_seasons": self.seasons, "week": turn, "weeks_per_season": TURNS_PER_SEASON,
             "week_starting": monday.isoformat(), "training_phase": phase,
             "meet_this_week": {"name": meet[0], "type": meet[1], "date": race_day.isoformat(),
+                               "events": list(meet_events(meet[1])),
                                "selects_national_team_in": list(meet[2]),
                                "weather_forecast": self.forecast()} if meet else None,
             "next_meets": [{"week": t, "name": MEETS[t][0], "weeks_away": t - turn} for t in upcoming],
@@ -393,6 +433,8 @@ class World:
             "dilemma": self._dilemma_view(club),
             "press_last_week": [[name, text] for name, text in sorted(self.press.items())],
             "headlines": list(self.headlines),
+            "grand_final": dr.playoff_view(self),
+            "aimed_at_you": dr.aimed_at(self, cid),
             "club_cup": dr.cup_view(self),
             "duels": dr.duel_view(self),
         }
@@ -416,13 +458,20 @@ class World:
                 clean[cid]["dilemma_choice"] = dl.apply(self, self.clubs[cid], card, clean[cid]["dilemma"])
         self.press = {self.clubs[cid]["name"]: clean[cid]["press"] for cid in self.clubs if clean[cid]["press"]}
         dr.weekly(self)
+        dr.banter(self, clean)
         dr.declare(self, clean)
         self._training(clean)
         dr.note_absences(self)
         if self.turn in MEETS:
             dr.before_meet(self, MEETS[self.turn][1])
+            if MEETS[self.turn][1] == "grand_final":
+                self._grand_final_field(clean)
             entries = {cid: self._entries(self.clubs[cid], clean[cid]) for cid in self.clubs}
-            self._meet(entries)
+            # a tactic belongs to the crew it was written beside, even if the other boat is not raced
+            tactics = {(cid, event, tuple(crew)): plan
+                       for cid in self.clubs for event, plans in clean[cid]["tactics"].items()
+                       for crew, plan in zip(clean[cid]["entries"][event], plans)}
+            self._meet(entries, tactics)
         self._measure()
         for c in self.clubs.values():
             for a in c["athletes"]:
@@ -446,7 +495,7 @@ class World:
         workouts = d.get("workouts") if isinstance(d.get("workouts"), dict) else {}
         plans = d.get("plans") if isinstance(d.get("plans"), dict) else {}
         entries = d.get("entries") if isinstance(d.get("entries"), dict) else {}
-        boats = {e: [strs(b) for b in entries[e]] if isinstance(entries.get(e), list) else [] for e in EVENTS}
+        boats = {e: [strs(b) for b in entries[e]] if isinstance(entries.get(e), list) else [] for e in ALL_EVENTS}
         tests = d.get("tests") if isinstance(d.get("tests"), dict) else {}
         tests = {str(k): v for k, v in list(tests.items())[:200] if isinstance(v, str) and v in TESTS}
         dilemma = d.get("dilemma") if isinstance(d.get("dilemma"), str) else None
@@ -454,7 +503,11 @@ class World:
         press = " ".join("".join(ch if ch.isprintable() else " " for ch in press).split())[:PRESS_LIMIT]
         callout = d.get("challenge")[:60] if isinstance(d.get("challenge"), str) else None
         pick = d.get("prediction")[:60] if isinstance(d.get("prediction"), str) else None
-        return {"challenge": callout, "prediction": pick, "workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
+        reply_to = d.get("reply_to")[:60] if isinstance(d.get("reply_to"), str) else None
+        tactics = d.get("tactics") if isinstance(d.get("tactics"), dict) else {}
+        tactics = {e: [t if t in TACTICS else "steady" for t in strs(tactics[e])]
+                   for e in ALL_EVENTS if isinstance(tactics.get(e), list)}
+        return {"reply_to": reply_to, "challenge": callout, "prediction": pick, "tactics": tactics, "workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
                 "tests": tests, "dilemma": dilemma, "press": press}
 
     def _dilemma_view(self, club):
@@ -648,9 +701,10 @@ class World:
         by_id = {a["id"]: a for a in club["athletes"]}
         used, valid = {}, {}
         # All first boats are checked before second boats, so a clash costs the second boat.
+        programme = meet_events(MEETS[self.turn][1] if self.turn in MEETS else None)
         for number in range(BOATS_PER_CLUB):
-            for event, (size, *_) in EVENTS.items():
-                boats = decision["entries"][event]
+            for event, (size, *_) in programme.items():
+                boats = decision["entries"].get(event) or []
                 if number >= len(boats) or not boats[number]:
                     continue
                 crew = boats[number]
@@ -679,7 +733,7 @@ class World:
         return valid
 
     # ---------------------------------------------------------------- racing
-    def _meet(self, entries):
+    def _meet(self, entries, tactics=None):
         name, kind, selection = MEETS[self.turn]
         weather = self.conditions()
         weight = 2 if kind == "championships" else 1
@@ -688,7 +742,7 @@ class World:
                   "conditions": weather, "points_multiplier": weight, "events": {}}
         earned = {cid: 0 for cid in self.clubs}
         raced = set()
-        for event, (size, *_) in EVENTS.items():
+        for event, (size, *_) in meet_events(kind).items():
             selecting = event[2:] in selection
             field = []
             for cid, club in self.clubs.items():
@@ -696,7 +750,8 @@ class World:
                 for number, ids in enumerate(entries[cid].get(event, [])):
                     crew = [by_id[i] for i in ids]
                     club["money"] -= ENTRY_FEE * size
-                    boat = {"cid": cid, "number": number, "crew": crew, "cohesion": 0}
+                    boat = {"cid": cid, "number": number, "crew": crew, "cohesion": 0,
+                            "tactic": (tactics or {}).get((cid, event, tuple(ids)), "steady")}
                     if size > 1:
                         key = "+".join(sorted(ids))
                         boat["cohesion"] = club["cohesion"].get(key, 0)
@@ -728,28 +783,30 @@ class World:
                               "crew_ids": [a["id"] for a in boat["crew"]],
                               "ages": [a["age"] for a in boat["crew"]],
                               "time": boat["time"] if finished else None, "status": boat["status"],
-                              "reached": boat["reached"], "points": pts})
+                              "reached": boat["reached"], "points": pts, "tactic": boat.get("tactic", "steady")})
             report["events"][event] = lanes
         if selection:
             self._select_national_team(report, selection, weather)
-        share = sum(earned.values()) / len(self.clubs)
-        for cid, club in self.clubs.items():
+        taking_part = self.playoff["seeds"] if kind == "grand_final" else list(self.clubs)
+        share = sum(earned.values()) / len(taking_part)
+        for cid in taking_part:
+            club = self.clubs[cid]
             club["reputation"] = clamp(club["reputation"] + (earned[cid] - share) * 0.06, 0, 100)
-        for club in self.clubs.values():
+        for club in (self.clubs[cid] for cid in taking_part):
             for a in club["athletes"]:
                 if a["id"] not in raced and not a["out"] and not a["hurt"]:
                     a["morale"] = clamp(a["morale"] - 3, 0, 100)
         self.results.append(report)
         dr.after_meet(self, report, earned)
-        for cid in self.clubs:
+        for cid in taking_part:
             self._diary(cid, report, sum(x["points"] for lanes in report["events"].values() for x in lanes if x["club_id"] == cid))
-        for cid, club in self.clubs.items():
-            dl.check_obligation(self, club, sum(len(boats) for boats in entries[cid].values()))
+        for cid in taking_part:
+            dl.check_obligation(self, self.clubs[cid], sum(len(boats) for boats in entries[cid].values()))
 
     def _race_event(self, event, weather, field):
         """Straight final if the boats fit the lanes, otherwise two heats, a semi-final and a final.
         Heats: first 3 go to the final, 4th-7th to the semi; the semi fills the remaining final lanes."""
-        if len(field) <= LANES:
+        if len(field) <= LANES or event.rsplit("_", 1)[1] in DISCIPLINES:      # a mass start or time trial
             return self._round(event, weather, "final", field)
         draw = list(field)
         self.rng("draw", self.season, self.turn, event).shuffle(draw)
@@ -766,6 +823,19 @@ class World:
 
         return final + sorted((b for b in semi if b not in through), key=order) + sorted(out, key=order)
 
+    def _special_conditions(self, kind, event, boat, size):
+        """Portages for a marathon; river skill and swims for wild water."""
+        rng = self.rng(kind, self.season, self.turn, event, boat["cid"], boat["number"])
+        if kind == "marathon":
+            carry = sum(max(18.0, rng.gauss(PORTAGE_S + 1.5 * (size - 1), PORTAGE_SD)) for _ in range(PORTAGES))
+            boat["time"] = round(boat["time"] + carry, 2)
+            return
+        weak = 1 - sum(self.technique(a) for a in boat["crew"]) / size / 100
+        line = rng.gauss(0, 0.006 + 0.025 * weak)            # picking a line down the river
+        boat["time"] = round(boat["time"] * (1 + RIVER_SKILL * weak + line), 2)
+        if rng.random() < SWIM_BASE + SWIM_SKILL * weak:
+            boat["status"] = "swam"
+
     @staticmethod
     def technique(a):
         """True technique on a 0-100 scale from propulsive efficiency eff (hidden; same mapping as
@@ -780,27 +850,46 @@ class World:
         morale = 1 + MORALE_POWER * clamp((a["morale"] - 70) / 30, -1, 1)
         return ad.race_day_capacities(ath.capacities(a), ad.performance_multiplier(a["ctl"], a["atl"]) * day * morale)
 
+    @staticmethod
+    def tactic_effect(tactic, distance, rivals):
+        """Fraction added to a boat's time; rivals is the list of the other boats' tactics."""
+        effect = TACTIC_TIME.get(tactic, {}).get(distance, 0.0)
+        if rivals:
+            share = sum(t == "fast_start" for t in rivals) / len(rivals)
+            if share >= CROWDED:
+                effect += CROWDED_TIME.get(tactic, 0.0)
+            elif share <= CLEAR:
+                effect += CLEAR_TIME.get(tactic, 0.0)
+        return effect
+
     def _round(self, event, weather, stage, boats):
         boat_class, distance = event[2:].split("_")
+        special = DISCIPLINES.get(distance)
         capsize_mult = CONDITIONS[weather]
         for boat in boats:
             club = self.clubs[boat["cid"]]
             crew = boat["crew"]
             size = len(crew)
-            t = ph.race_time([self.race_caps(a) for a in crew], boat_class, int(distance), event[0],
+            t = ph.race_time([self.race_caps(a) for a in crew], boat_class,
+                             special["distance"] if special else int(distance), event[0],
                              cohesion=boat["cohesion"], condition=weather)
             t /= 1 + BOATS_FACILITY * (club["facilities"]["boats"] - 1)
             rng = self.rng("race", self.season, self.turn, event, stage, boat["cid"], boat["number"])
-            boat["time"] = round(t * (1 + rng.gauss(0, BOAT_TIME_SD)), 2)
+            plan = boat.get("tactic", "steady")
+            t *= 1 + self.tactic_effect(plan, distance, [b.get("tactic", "steady") for b in boats if b is not boat])
+            boat["time"] = round(t * (1 + rng.gauss(0, BOAT_TIME_SD * TACTIC_NOISE.get(plan, 1.0))), 2)
             boat["tie"] = rng.random()           # seeded tie-break: equal times never favour a club
             boat["status"] = None
             boat["reached"] = stage
+            if special:
+                self._special_conditions(special["kind"], event, boat, size)
             wobble = max(0, 70 - sum(self.technique(a) for a in crew) / size) / 70
-            if rng.random() < 0.006 * capsize_mult * wobble * (1.0 if size == 1 else 0.4):
+            if not special and rng.random() < 0.006 * capsize_mult * wobble * (1.0 if size == 1 else 0.4):
                 boat["status"] = "capsized"
             elif event.endswith("200") and rng.random() < 0.004:
                 boat["status"] = "disqualified (false start)"
-            effort = {"K1_1000": 3.2, "K1_200": 1.6}.get(event[2:], 2.4)
+            effort = {"K1_1000": 3.2, "K1_200": 1.6, "K1_MAR": 6.0, "K2_MAR": 5.5, "K1_WWS": 1.6,
+                      "K1_WWC": 3.5}.get(event[2:], 2.4) * TACTIC_EFFORT.get(plan, 1.0)
             for a in crew:
                 a["fatigue"] = clamp(a["fatigue"] + effort, 0, 100)
                 self._add_load(a, RACE_TRIMP[event[2:]])        # racing is training load too
@@ -885,6 +974,15 @@ class World:
             cid: {"points": c["points"], "money": c["money"], "reputation": round(c["reputation"], 1)}
             for cid, c in self.clubs.items()}})
 
+    def _grand_final_field(self, clean):
+        """Only the qualified clubs' boats race the Grand Final."""
+        dr.seed_playoff(self)
+        for cid, club in self.clubs.items():
+            if cid not in self.playoff["seeds"]:
+                if any(clean[cid]["entries"].values()):
+                    club["news"].append("Grand Final entries not raced: the club did not qualify.")
+                clean[cid]["entries"] = {e: [] for e in ALL_EVENTS}
+
     def _advance(self):
         self.turn += 1
         if self.turn > TURNS_PER_SEASON:
@@ -893,7 +991,11 @@ class World:
     def _end_season(self):
         tie = self.rng("champion", self.season)
         keys = {cid: tie.random() for cid in sorted(self.clubs)}
-        champ = max(self.clubs.values(), key=lambda c: (c["season_points"], c["reputation"], keys[c["id"]]))
+        final = self.playoff if self.playoff and self.playoff["season"] == self.season else None
+        if final and final["winner"]:
+            champ = self.clubs[final["winner"]]
+        else:
+            champ = max(self.clubs.values(), key=lambda c: (c["season_points"], c["reputation"], keys[c["id"]]))
         champ["titles"] += 1
         champ["money"] += 6000
         champ["reputation"] = clamp(champ["reputation"] + 6, 0, 100)

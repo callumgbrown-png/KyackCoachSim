@@ -5,7 +5,7 @@ wellness check-ins, session logs and the time trials they order. Their weekly vo
 published range for national-level sprint kayakers (about 10-13 hours a week, mostly low
 intensity; Matzka et al. 2022), scaled down for juniors.
 """
-from engine import BOATS_PER_CLUB, EVENTS, MAX_EVENTS_PER_ATHLETE
+from engine import ALL_EVENTS, BOATS_PER_CLUB, EVENTS, MAX_EVENTS_PER_ATHLETE
 
 # Game assumptions: every 4th week (not a meet week) each available athlete does a time trial,
 # alternating 1000 m and 200 m; selection uses the latest of each. Load is cut when last week's
@@ -156,8 +156,16 @@ def speed(a, event):
         return 3.0 + 0.03 * min(a["age"], 24)
     v200 = v200 or v1000 * V200_OVER_V1000
     v1000 = v1000 or v200 / V200_OVER_V1000
-    distance = int(event.split("_")[-1])
+    code = event.split("_")[-1]
+    distance = int(code) if code.isdigit() else {"MAR": 1000, "WWS": 500, "WWC": 1000}[code]
     return v200 if distance == 200 else v1000 if distance == 1000 else (v200 + v1000) / 2
+
+
+# How each rule-based club likes to race (by distance). A habit, so a watchful coach can counter it.
+BOT_TACTICS = {"racer": {"200": "fast_start", "500": "fast_start"},
+               "grinder": {"500": "late_charge", "1000": "late_charge"},
+               "balanced": {"200": "fast_start", "1000": "late_charge"},
+               "academy": {"200": "fast_start"}}
 
 
 def decide(obs, personality, memory=None, rng=None):
@@ -207,7 +215,8 @@ def decide(obs, personality, memory=None, rng=None):
     judged = {a["id"]: 1 + rng.gauss(0, MISJUDGE_SD) for a in squad} if learning and meet else {}
     if meet:
         for number in range(BOATS_PER_CLUB):
-            for event, (size, _) in EVENTS.items():
+            for event in meet.get("events") or EVENTS:
+                size = ALL_EVENTS[event][0]
                 taken = {i for boat in entries.get(event, []) for i in boat}
                 pool = sorted((a for a in squad if a["gender"] == event[0] and not a["unavailable_weeks"]
                                and a["id"] not in taken and used.get(a["id"], 0) < MAX_EVENTS_PER_ATHLETE),
@@ -234,7 +243,11 @@ def decide(obs, personality, memory=None, rng=None):
         if club["money"] - club["upgrade_costs"][f] > p["reserve"]:
             upgrades = [f]
 
-    decision = {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades, "tests": tests}
+    habits = BOT_TACTICS.get(personality, {})
+    tactics = {event: [habits.get(event.rsplit("_", 1)[1], "steady")] * len(boats)
+               for event, boats in entries.items()}
+    decision = {"workouts": LIBRARY, "plans": plans, "entries": entries, "upgrades": upgrades, "tests": tests,
+                "tactics": tactics}
     card = obs.get("dilemma")
     if card:
         choice = DILEMMA_CHOICES[personality].get(card["card"], card["default"])
