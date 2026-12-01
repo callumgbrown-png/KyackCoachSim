@@ -29,7 +29,7 @@ from engine import (BOATS, CONDITIONS, EVENTS, FACILITIES, FORECAST_ACCURACY, JU
 
 CAPACITIES = ad.CAPS                       # cp, wprime, fmax, eff: the hidden capacities that replaced skills
 # The only keys a coach sees for an athlete (World._view_athlete).
-VIEW_KEYS = {"id", "name", "gender", "age", "height_cm", "potential_range", "unavailable_weeks", "injury",
+VIEW_KEYS = {"personality", "id", "name", "gender", "age", "height_cm", "potential_range", "unavailable_weeks", "injury",
              "return_volume", "national_team", "life", "load_tolerance_per_day", "measured_load",
              "maturity_offset", "log", "older", "latest"}
 
@@ -1339,7 +1339,8 @@ class LoadModelTests(unittest.TestCase):
         world = run.new_world(23, 1)
         club = world.clubs["claude"]
         before = {a["id"]: dict(a) for a in club["athletes"]}
-        world.step({"claude": {"plans": {a["id"]: REST_WEEK for a in club["athletes"]}}})
+        with mock.patch("engine.dr.weekly"):                # no surprise breakthrough this week
+            world.step({"claude": {"plans": {a["id"]: REST_WEEK for a in club["athletes"]}}})
         for a in club["athletes"]:
             old = before[a["id"]]
             self.assertLess(a["ctl"], old["ctl"])
@@ -1494,7 +1495,8 @@ class ObservationTests(unittest.TestCase):
         obs = world.observation("claude")
         self.assertEqual((obs["week"], obs["weeks_per_season"]), (1, TURNS_PER_SEASON))
         self.assertEqual(obs["week_starting"], "2026-10-05")
-        self.assertEqual(obs["next_meets"][0], {"week": 27, "name": MEETS[27][0], "weeks_away": 26})
+        first = min(MEETS)
+        self.assertEqual(obs["next_meets"][0], {"week": first, "name": MEETS[first][0], "weeks_away": first - 1})
         world.turn = 27
         meet = world.observation("claude")["meet_this_week"]
         self.assertEqual(meet["selects_national_team_in"], list(MEETS[27][2]))

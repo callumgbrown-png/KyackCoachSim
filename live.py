@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import commentary
+import drama
 import narrator
 import run
 from engine import MEETS, TURNS_PER_SEASON, week_info
@@ -109,6 +110,7 @@ def stream_state(world, record, path):
             "next_meet": {"name": MEETS[upcoming[0]][0], "weeks_away": upcoming[0] - turn} if upcoming else None,
             "standings": standings, "chart": chart, "coaches": coaches, "last_meet": meet, "rivals": rivals,
             "champions": world.champions[-5:], "demo": record["demo"],
+            "headlines": list(world.headlines), "cup": drama.cup_view(world), "duels": drama.duel_view(world),
             "updated": datetime.now().isoformat(timespec="seconds")}
 
 

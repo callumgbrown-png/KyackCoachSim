@@ -380,6 +380,8 @@ def week_lines(world, entry, ai_clubs):
             extras.append((5, k, cid, _pick(_week_rng(world, season, turn, "reasoning", cid), REASONING,
                                             who=who, text=_ended(speakable(_first_sentence(decision["reasoning"]))))))
 
+    for headline in (entry.get("headlines") or [])[:1]:          # cup ties, comebacks, rivalries, surprises
+        extras.append((1, 0, None, _ended(speakable(headline.replace(" CUP", " Cup").replace("CLUB", "Club")))))
     league = []                     # league-wide lines, said after the clubs
     if turn == TURNS_PER_SEASON and world.champions:
         champ = world.champions[-1]

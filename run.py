@@ -128,6 +128,7 @@ def play_turn(world, record, demo, models):
     squads = {cid: list(world.clubs[cid]["athletes"]) for cid in AI_CLUBS}
     rested = {a["id"] for squad in squads.values() for a in squad if a["injured"]}
     world.step(decisions)
+    entry["headlines"] = list(world.headlines)
     entry["news"] = {cid: list(world.clubs[cid]["news"]) for cid in AI_CLUBS}
     entry["training"] = {cid: training_snapshot(world.clubs[cid], squads[cid], rested) for cid in AI_CLUBS}
     return entry

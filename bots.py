@@ -170,7 +170,7 @@ def decide(obs, personality, memory=None, rng=None):
         if not memory:
             memory.update(_new_memory(personality))
         _learn(obs, personality, memory, rng)
-        volume = float(memory["volume"]["arm"])
+        volume = float(memory["volume"]["arm"]) * BOT_FORM
         taper = TAPER_ARMS[memory["taper"]["arm"]]
     else:
         volume, taper = 1.0, None
@@ -262,10 +262,11 @@ EPSILON = {"grinder": 0.10, "racer": 0.15, "academy": 0.25, "cautious": 0.08, "e
 FIRST_TAPER = {"grinder": "none", "racer": "light", "academy": "light", "cautious": "deep", "engineer": "light",
                "balanced": "light"}
 INJURY_PENALTY = 0.15        # reward points lost per athlete currently out
-MISJUDGE_SD = 0.01           # perceived speed error (fraction)
-BLUNDER_ENTRY = 0.06         # chance per meet of one muddled crew entry
-BLUNDER_SKIP_EASY = 0.08     # chance of forgetting the easy week of the 4-week cycle
-BLUNDER_DILEMMA = 0.15       # chance of answering a dilemma at random
+MISJUDGE_SD = 0.03           # perceived speed error (fraction)
+BLUNDER_ENTRY = 0.30         # chance per meet of one muddled crew entry
+BLUNDER_SKIP_EASY = 0.25     # chance of forgetting the easy week of the 4-week cycle
+BLUNDER_DILEMMA = 0.35       # chance of answering a dilemma at random
+BOT_FORM = 0.6               # game assumption (to give the AI coaches a contest): rivals train at 60% volume
 STORY_KEEP = 40
 
 

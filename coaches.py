@@ -23,7 +23,7 @@ from engine import (BOATS, BOATS_PER_CLUB, CONDITIONS, ENTRY_FEE, FACILITIES, FO
                     TURNS_PER_SEASON, week_info)
 
 TIMEOUT = 600
-PROMPT_BUDGET = 22_000   # largest prompt allowed (checked by test_sim over full demo seasons)
+PROMPT_BUDGET = 30_000   # largest prompt allowed (checked by test_sim over full demo seasons)
 NOTEBOOK_LIMIT = 1000
 
 MEET_TEXT = "; ".join(
@@ -77,6 +77,13 @@ trust, and hit zones only roughly.
 LOAD: TRIMP = minutes x HRR x a x e^(b x HRR) (men a=0.64 b=1.92, women a=0.86 b=1.67). CTL and ATL average daily
 TRIMP over about {tr.CTL_DAYS} and {tr.ATL_DAYS} days (physio shortens ATL). Load above usual masks race power by up to several
 percent; a 1-2 week volume cut (taper) unmasks it. Juniors tolerate less.
+NORMAL TRAINING: under-training is the commonest way to lose; unused capacities fade. For a healthy adult plan
+about 7-10 sessions (roughly 9-12 hours) a week at load 0.9-1.2, using "am+pm" days around the timetable, with a
+rest day and an easier week about every fourth; juniors and 32+ somewhat less. Some planned sessions get missed.
+Below 5 sessions fitness usually drops. After illness, injury, easing or a taper, restore the plan and load: raise
+weekly TRIMP by about 10-20% a week. Ease the athletes who show a problem, not the whole squad.
+MEETS: points need boats. When athletes are fit, usually enter 2 boats in every event you can fill (up to 20
+boats); fees are small beside prizes. A workout over 180 minutes in total, rests included, is rejected.
 ADAPTATION: each week's work pulls each capacity towards what that work sustains (diminishing returns); too little
 and it fades (aerobic fastest, technique slowest). Aerobic: Z1-Z4 water minutes; anaerobic: Z5-Z6; peak power:
 gym and Z6; technique: drills, easy and sprint paddling. Strong weekly dose (min): {DOSE_TEXT}. Responses differ
@@ -99,6 +106,24 @@ Camps: 2 weeks with no school, work or exams and training counted x{CAMP_DOSE}, 
 PRESS: "press" (max {PRESS_LIMIT} chars) is published to every club next week; rivals' statements are in
 press_last_week. Bluff, needle or stay quiet. There is no safe strategy that wins: commit to a plan and own it.
 
+STORIES: athletes have a visible "personality" (big-race performer and nervous starter change morale at selection
+races and championships; showman medals add reputation; quiet workers gain trust; fiery competitors swing with
+results). The CLUB CUP ("club_cup") knocks clubs out over the races in weeks 7, 14 and 21: the club with more
+points that day goes through, then more finalists; the winner gets 20 league points, 3000 and reputation.
+Surprises, breakthroughs and slumps (see "headlines") hit every club alike.
+
+DUELS: "challenge": "<rival club full name>" calls that club out for the next race: whoever scores more there
+takes 600 from the other, plus reputation (one open call-out each; you need 600). "prediction": "<club full name>"
+(yours or a rival's) names who will score most at the next race; being right adds reputation. Both are optional
+and public once made or judged, so use them with nerve and back them in your press statement.
+
+LEARN: "results_diary" lists your own recent meets with the training before each. Compare them, work out what
+helped, note it in your notebook, and change what did not work.
+
+CHARACTER: people watch this league live. Write "press" and "reasoning" in the first person with your own voice:
+name your athletes and rival clubs, predict results before a meet, answer rivals, own your mistakes. Do not repeat
+yourself. Keep a season goal in your notebook, try one new idea at a time (a new session, a bold crew) and judge it.
+
 REPLY with ONE JSON object and nothing else. Every key is optional; send only what changes:
 {{"workouts": {{"name": {{"mode": "water", "warmup_min": 15, "cooldown_min": 10,
                         "sets": [{{"reps": 5, "work_min": 4, "rest_min": 2, "zone": 4}}]}}}},
@@ -108,6 +133,8 @@ REPLY with ONE JSON object and nothing else. Every key is optional; send only wh
  "tests": {{"<athlete_id>": "tt1000"}},
  "dilemma": "<option>",
  "press": "public statement",
+ "challenge": "<rival club name, or leave out>",
+ "prediction": "<club name, or leave out>",
  "reasoning": "2-3 sentences explaining this week's strategy",
  "notebook": "private notes to your future self, max {NOTEBOOK_LIMIT} characters"}}
 Each event is a list of boats; each boat a list of athlete ids. Entries count only in meet weeks.
@@ -205,10 +232,12 @@ FORMAT_NOTE = (
 def build_prompt(obs, notebook):
     return (f"{RULES}\n\n{FORMAT_NOTE}\n\n"
             f"YOUR NOTEBOOK FROM EARLIER TURNS:\n{notebook or '(empty)'}\n\n"
-            f"CURRENT SITUATION (JSON):\n{json.dumps(compact(obs), separators=(',', ':'))}\n")
+            f"CURRENT SITUATION (JSON):\n{json.dumps(compact(obs), separators=(',', ':'))}\n"
+            "\nNow reply with your JSON decision for this week. It is never empty: always include \"reasoning\" and "
+            "\"press\", plus every part you want to set or change.\n")
 
 
-DECISION_KEYS = {"workouts", "plans", "entries", "upgrades", "tests", "dilemma", "press", "reasoning", "notebook"}
+DECISION_KEYS = {"challenge", "prediction", "workouts", "plans", "entries", "upgrades", "tests", "dilemma", "press", "reasoning", "notebook"}
 MAX_REPLY = 200_000
 
 

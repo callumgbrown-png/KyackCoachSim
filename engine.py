@@ -11,6 +11,7 @@ from datetime import date, timedelta
 
 import adaptation as ad
 import dilemmas as dl
+import drama as dr
 import athletes as ath
 import health
 import life as lf
@@ -23,17 +24,26 @@ SEASON_START = date(2026, 10, 5)          # first Monday of October; later seaso
 
 # week: (meet name, meet type, boat classes whose results choose the national team)
 MEETS = {
+    4: ("First Strokes Regatta", "regatta", ()),
+    7: ("Autumn Opener", "regatta", ()),
+    11: ("Frostbite Dash", "regatta", ()),
+    14: ("Midwinter Sprints", "regatta", ()),
+    18: ("Lantern Cup Sprints", "regatta", ()),
+    21: ("New Year Challenge", "regatta", ()),
+    24: ("Spring Thaw Regatta", "regatta", ()),
     27: ("National Regatta and K1 selection", "selection", ("K1_200", "K1_500", "K1_1000")),
     31: ("Regional Regatta", "regatta", ()),
     34: ("National Regatta and crew selection", "selection", ("K2_500", "K4_500")),
+    37: ("Midsummer Madness", "regatta", ()),
     39: ("Inter-Club Regatta", "regatta", ()),
+    42: ("High Summer Sprints", "regatta", ()),
     44: ("Regional Regatta", "regatta", ()),
     48: ("National Championships", "championships", ()),
 }
 CALENDAR_SOURCES = (
     "Selection pattern (K1 boats in April, crew boats at the end of May) follows the Paddle UK "
     "2025 junior selection policy. April, late-May and early-July Nottingham regatta dates were "
-    "seen in a web search of the Paddle UK timetable but not confirmed. The other regattas, the "
+    "seen in a web search of the Paddle UK timetable but not confirmed. The winter races, the other regattas, the "
     "championship date, points and prizes are game assumptions."
 )
 MEET_TURNS = sorted(MEETS)
@@ -136,11 +146,13 @@ MAX_UPGRADES_PER_TURN = 1
 START_MONEY = 25000
 MAX_NEWS = 30
 PRESS_LIMIT = 160            # characters in a club's weekly press statement
+DIARY_MEETS = 9              # meets kept in each club's results diary (about one season)
 
-FIRST = {"M": "Ben Dai Finn Hamish Jonas Kai Mads Oskar Rory Tomas Viktor Yusuf Anders Dmitri Femi Hugo".split(),
-         "W": "Aoife Cara Eilidh Gwen Isla Lena Nia Petra Saoirse Una Wren Zofia Celia Elin Greta Ines".split()}
-LAST = ("Archer Brook Calloway Dunmore Ellis Ford Garvey Holm Ivers Jensen Kovac Lund Marsh Novak Orr Pike "
-        "Quill Rhodes Sato Thorne Ueda Vance Weir Yates Zeller Moreau Okafor Silva Varga Keane").split()
+# All athlete names are invented: made-up surnames built from two halves, so none is meant to be a real person.
+FIRST = {"M": "Bram Corin Dax Ellory Fenn Garrick Hollis Ivo Jory Kip Lorcan Merrit Nico Orrin Perrin Quade Ruan Soren Tavi Ulric Vance Wilf Yorick Zeb".split(),
+         "W": "Ada Briony Calla Delphi Ember Fern Greer Hazel Isolde Juno Kestrel Liv Maren Nell Ottilie Pippa Quilla Rosalind Sable Tamsin Una Vesper Wren Zuri".split()}
+LAST = [front + back for front in "Reed Oar Mist Brack Silver Moss Tide Ripple Fen Quill Marl Copper Heron Willow Gale Pebble".split()
+        for back in "wake by mere foot dyke well stone whistle crest ford".split()]
 
 
 def physio_potential(potential):
@@ -185,6 +197,12 @@ class World:
         self.history = []
         self.champions = []
         self.press = {}            # club name -> last week's press statement
+        self.headlines = []        # last week's league news (drama.py), seen by everyone
+        self.cup = None            # this season's Club Cup
+        self.rivalries = {}        # "name | name" -> wins in close finishes
+        self.challenges = {}       # club id -> club id it has called out for the next meet
+        self.picks = {}            # club id -> club id it predicts will score most at the next meet
+        self.pick_record = {}      # club id -> [right, made]
         self.bot_memory = {}       # rule-based clubs' learning memory (bots.decide), never observed
         self.finished = False
 
@@ -223,7 +241,9 @@ class World:
     def _athlete(self, t, gender, rng, taken):
         t["id"] = f"A{self.next_id}"
         self.next_id += 1
-        name = f"{rng.choice(FIRST[gender])} {rng.choice(LAST)}"
+        used = {n.split(" ", 1)[1] for n in taken}
+        spare = [last for last in LAST if last not in used] or LAST
+        name = f"{rng.choice(FIRST[gender])} {rng.choice(spare)}"
         while name in taken:
             name = f"{rng.choice(FIRST[gender])} {rng.choice(LAST)}"
         taken.add(name)
@@ -284,6 +304,7 @@ class World:
         v = mon.observation_view(a, a["measured"], weeks=LOG_WEEKS)
         h = a["health"]
         return {"id": a["id"], "name": a["name"], "gender": a["gender"], "age": a["age"],
+                "personality": dr.personality(self, club, a),
                 "height_cm": a["height_cm"], "potential_range": self.scouted_potential(club, a),
                 "unavailable_weeks": a["injured"],
                 "injury": h["injury"]["site"] if h["injury"] else ("illness" if h["ill"] else None),
@@ -362,6 +383,7 @@ class World:
                                     for n, w in club["library"].items()},
                 "current_plans": {a["id"]: self._plan_view(club, a["id"]) for a in club["athletes"]},
                 "news": list(club["news"]),
+                "results_diary": list(club.get("diary", [])),
             },
             "league_table": [{"club": c["name"], "total_points": c["points"], "season_points": c["season_points"],
                               "season_titles": c["titles"], "national_team_places_ever": c["national_places"],
@@ -370,6 +392,9 @@ class World:
             "last_meet": last,
             "dilemma": self._dilemma_view(club),
             "press_last_week": [[name, text] for name, text in sorted(self.press.items())],
+            "headlines": list(self.headlines),
+            "club_cup": dr.cup_view(self),
+            "duels": dr.duel_view(self),
         }
         return json.loads(json.dumps(obs))
 
@@ -382,6 +407,7 @@ class World:
             for a in c["athletes"]:
                 a["out"] = a["injured"] > 0      # out for this whole week, as the coach was told
                 a["hurt"] = None                 # set if something happens during this week
+        self.headlines = []
         clean = {cid: self._sanitise(decisions.get(cid) or {}) for cid in self.clubs}
         cards = {cid: dl.draw(self, club) for cid, club in self.clubs.items()}
         self._upgrades(clean)
@@ -389,8 +415,12 @@ class World:
             if card:
                 clean[cid]["dilemma_choice"] = dl.apply(self, self.clubs[cid], card, clean[cid]["dilemma"])
         self.press = {self.clubs[cid]["name"]: clean[cid]["press"] for cid in self.clubs if clean[cid]["press"]}
+        dr.weekly(self)
+        dr.declare(self, clean)
         self._training(clean)
+        dr.note_absences(self)
         if self.turn in MEETS:
+            dr.before_meet(self, MEETS[self.turn][1])
             entries = {cid: self._entries(self.clubs[cid], clean[cid]) for cid in self.clubs}
             self._meet(entries)
         self._measure()
@@ -398,6 +428,7 @@ class World:
             for a in c["athletes"]:
                 dl.prune(a, self.week_index() + 1)
         self._finances()
+        self._record_week()
         self._snapshot()
         self._advance()
         for c in self.clubs.values():
@@ -421,7 +452,9 @@ class World:
         dilemma = d.get("dilemma") if isinstance(d.get("dilemma"), str) else None
         press = d.get("press") if isinstance(d.get("press"), str) else ""
         press = " ".join("".join(ch if ch.isprintable() else " " for ch in press).split())[:PRESS_LIMIT]
-        return {"workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
+        callout = d.get("challenge")[:60] if isinstance(d.get("challenge"), str) else None
+        pick = d.get("prediction")[:60] if isinstance(d.get("prediction"), str) else None
+        return {"challenge": callout, "prediction": pick, "workouts": workouts, "plans": plans, "entries": boats, "upgrades": strs(d.get("upgrades")),
                 "tests": tests, "dilemma": dilemma, "press": press}
 
     def _dilemma_view(self, club):
@@ -707,6 +740,9 @@ class World:
                 if a["id"] not in raced and not a["out"] and not a["hurt"]:
                     a["morale"] = clamp(a["morale"] - 3, 0, 100)
         self.results.append(report)
+        dr.after_meet(self, report, earned)
+        for cid in self.clubs:
+            self._diary(cid, report, sum(x["points"] for lanes in report["events"].values() for x in lanes if x["club_id"] == cid))
         for cid, club in self.clubs.items():
             dl.check_obligation(self, club, sum(len(boats) for boats in entries[cid].values()))
 
@@ -824,6 +860,25 @@ class World:
                     a["morale"] = clamp(a["morale"] - 3, 0, 100)
                 club["reputation"] = clamp(club["reputation"] - 0.5, 0, 100)
                 club["news"].append("You are in debt: morale and reputation are falling.")
+
+    def _record_week(self):
+        for club in self.clubs.values():
+            logs = [a["load_log"] for a in club["athletes"] if a.get("load_log")]
+            if logs:
+                week = (sum(x["minutes"] for x in logs) / len(logs) / 60, sum(x["weekly_trimp"] for x in logs) / len(logs))
+                club["recent_training"] = (club.get("recent_training", []) + [week])[-4:]
+
+    def _diary(self, cid, report, points):
+        """One line per meet for this club only: what it did before, and what came of it."""
+        club = self.clubs[cid]
+        boats = [x for lanes in report["events"].values() for x in lanes if x["club_id"] == cid]
+        weeks = club.get("recent_training") or []
+        hours = sum(w[0] for w in weeks) / len(weeks) if weeks else 0.0
+        trimp = sum(w[1] for w in weeks) / len(weeks) if weeks else 0.0
+        line = (f"S{report['season']}w{report['turn']} {report['name']}: {len(boats)} boats, "
+                f"{sum(x['reached'] == 'final' for x in boats)} in finals, {points} pts; {len(weeks)} wk before: "
+                f"{hours:.1f} h and {trimp:.0f} TRIMP per athlete a week; {sum(bool(a['injured']) for a in club['athletes'])} out")
+        club["diary"] = (club.get("diary", []) + [line])[-DIARY_MEETS:]
 
     def _snapshot(self):
         self.history.append({"season": self.season, "turn": self.turn, "clubs": {
